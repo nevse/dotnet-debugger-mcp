@@ -328,7 +328,7 @@ jobs:
     name: MCP Registry
     runs-on: ubuntu-latest
     needs: [package]
-    timeout-minutes: 25
+    timeout-minutes: 75
 
     permissions:
       # The registry authenticates the io.github.nevse namespace from this token. No secret is
@@ -351,14 +351,16 @@ jobs:
     # The registry proves we own the name by reading the mcp-name marker out of the package README on
     # nuget.org, so there is nothing for it to verify until nuget has finished validating the push.
     # That took several minutes for 0.1.1. The package itself is waited for too, for the attestation
-    # below: for 0.6.3 the README was served while the .nupkg still answered 404.
+    # below: for 0.6.3 the README was served while the .nupkg still answered 404. For 0.8.0 it took
+    # about 25 minutes, past the 20 this waited then, so its copy on nuget.org went unattested: wait
+    # up to an hour.
     - name: Wait for nuget.org to serve the package and its README
       env:
         VERSION: ${{ needs.package.outputs.version }}
       run: |
         base="https://api.nuget.org/v3-flatcontainer/dotnetdebugger.mcp/${VERSION}"
 
-        for attempt in $(seq 1 40); do
+        for attempt in $(seq 1 120); do
           readme=$(curl -sS -o /dev/null -w '%{http_code}' "$base/readme" || echo 000)
           package=$(curl -sS -o /dev/null -w '%{http_code}' "$base/dotnetdebugger.mcp.${VERSION}.nupkg" || echo 000)
 
