@@ -19,7 +19,7 @@ jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
 
     permissions:
       # The registry authenticates the io.github.nevse namespace from this token. No secret is
@@ -50,14 +50,15 @@ jobs:
     # The registry proves we own the name by reading the mcp-name marker out of the package README on
     # nuget.org, so there is nothing for it to verify until nuget has finished validating the push.
     # That took several minutes for 0.1.1, and on a release ci.yml is only pushing the package about
-    # now, so this waits rather than failing on a package that is on its way.
+    # now, so this waits rather than failing on a package that is on its way - up to an hour, since
+    # 0.8.0 took about 25 minutes.
     - name: Wait for nuget.org to serve the package README
       env:
         VERSION: ${{ steps.version.outputs.value }}
       run: |
         url="https://api.nuget.org/v3-flatcontainer/dotnetdebugger.mcp/${VERSION}/readme"
 
-        for attempt in $(seq 1 40); do
+        for attempt in $(seq 1 120); do
           code=$(curl -sS -o /dev/null -w '%{http_code}' "$url" || echo 000)
 
           if [ "$code" = "200" ]; then
