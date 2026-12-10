@@ -62,9 +62,9 @@ internal sealed class DapDebugger : IDisposable
     public event Action<int?>? OnExited;
 
     /// <summary>
-    /// The pid of a program the debugger started, once it has started it. SharpDbg raises this from
-    /// its launch path only, so attaching produces nothing - which is right, since an attaching
-    /// caller named the process itself.
+    /// The pid of the debuggee, once the debugger has it: a program it started, once started. It is
+    /// raised on an attach too, where it tells the caller nothing new - except through a pipe by
+    /// process name, where it is the only way the pid becomes known.
     /// </summary>
     public event Action<int>? OnProcessStarted;
 
@@ -114,29 +114,44 @@ internal sealed class DapDebugger : IDisposable
     /// sent between the last two, which an MCP server cannot do because they arrive as separate tool
     /// calls long afterwards.
     /// </summary>
+    /// <param name="process">
+    /// A pid, or - through a pipe only - a process name, which the debugger behind the pipe looks up
+    /// among its own processes. clrdbg reads either from the same property.
+    /// </param>
+    /// <param name="pipeTransport">
+    /// The debugger to relay the session to, or null to debug on this machine. Through a pipe the
+    /// attach is made by the debugger at the other end, so the process is one of its own.
+    /// </param>
+    /// <param name="sourceFileMap">See <see cref="AddSourceFileMap"/></param>
     public async Task Attach(
-        int processId,
+        JToken process,
         bool justMyCode,
         bool allowFuncEval,
         IReadOnlyList<string> filters,
         string? typeCondition,
-        TimeSpan timeout)
+        TimeSpan timeout,
+        PipeTransport? pipeTransport = null,
+        IReadOnlyDictionary<string, string>? sourceFileMap = null)
     {
         Initialize();
         _allowFuncEval = allowFuncEval;
 
-        Send(new AttachRequest
+        var configuration = new Dictionary<string, JToken>
         {
-            ConfigurationProperties = new Dictionary<string, JToken>
-            {
-                ["name"] = ".NET Debugger MCP",
-                ["type"] = "coreclr",
-                ["processId"] = processId,
-                ["console"] = "internalConsole",
-                ["justMyCode"] = justMyCode,
-                ["expressionEvaluationOptions"] = EvaluationOptions(allowFuncEval)
-            }
-        }, "Attaching");
+            ["name"] = ".NET Debugger MCP",
+            ["type"] = "coreclr",
+            ["processId"] = process,
+            ["console"] = "internalConsole",
+            ["justMyCode"] = justMyCode,
+            ["expressionEvaluationOptions"] = EvaluationOptions(allowFuncEval)
+        };
+
+        if (pipeTransport is not null)
+            configuration["pipeTransport"] = pipeTransport.ToConfiguration();
+
+        AddSourceFileMap(configuration, sourceFileMap);
+
+        Send(new AttachRequest { ConfigurationProperties = configuration }, "Attaching");
 
         await _initialized.Task.WaitAsync(timeout).ConfigureAwait(false);
 
@@ -161,7 +176,9 @@ internal sealed class DapDebugger : IDisposable
         IReadOnlyList<string> filters,
         string? typeCondition,
         TimeSpan timeout,
-        MobileLaunchOptions? mobile = null)
+        MobileLaunchOptions? mobile = null,
+        PipeTransport? pipeTransport = null,
+        IReadOnlyDictionary<string, string>? sourceFileMap = null)
     {
         Initialize();
         _allowFuncEval = allowFuncEval;
@@ -183,11 +200,33 @@ internal sealed class DapDebugger : IDisposable
         if (mobile is not null)
             AddMobileOptions(configuration, mobile);
 
+        // Everything else in the configuration is forwarded to the debugger behind the pipe, which
+        // launches the program as one of its own. The paths stay this machine's: under Wine a
+        // /Users/... path becomes \Users\..., which Wine finds on its Z: drive.
+        if (pipeTransport is not null)
+            configuration["pipeTransport"] = pipeTransport.ToConfiguration();
+
+        AddSourceFileMap(configuration, sourceFileMap);
+
         Send(new LaunchRequest { ConfigurationProperties = configuration }, "Launching");
 
         await _initialized.Task.WaitAsync(timeout).ConfigureAwait(false);
 
         SetExceptionBreakpoints(filters, typeCondition);
+    }
+
+    /// <summary>
+    /// Where the sources of a program built elsewhere are here, keyed by the directory its PDBs name -
+    /// a container's /src, say. A breakpoint is set by this machine's path, and the debugger binds it
+    /// to the document whose mapped path is that one; stops come back mapped the same way. It matters
+    /// most behind a pipe whose far side has no copy of the sources: the debugger there cannot compare
+    /// the file's content with the PDB's checksum, so only an exact path match binds at all.
+    /// </summary>
+    private static void AddSourceFileMap(
+        Dictionary<string, JToken> configuration, IReadOnlyDictionary<string, string>? sourceFileMap)
+    {
+        if (sourceFileMap is { Count: > 0 })
+            configuration["sourceFileMap"] = JObject.FromObject(sourceFileMap);
     }
 
     /// <summary>

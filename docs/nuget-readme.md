@@ -86,6 +86,10 @@ same breakpoints and stepping. The remote CoreCLR debugging libraries this needs
 package; see [the README](https://github.com/nevse/dotnet-debugger-mcp#debugging-a-net-maui-app) for
 what the app has to target.
 
+Through a pipe transport, such as into Wine or a container: `launch_program` with
+`pipe_transport: true`, or `attach_through_pipe`, once `DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT` is set; see
+[the README](https://github.com/nevse/dotnet-debugger-mcp#debugging-through-a-pipe-transport).
+
 It also answers questions about .NET debugging internals: `search_debugging_concepts`,
 `explain_icordebug_interface`, `get_debugging_flow`, `list_debugging_concepts`.
 

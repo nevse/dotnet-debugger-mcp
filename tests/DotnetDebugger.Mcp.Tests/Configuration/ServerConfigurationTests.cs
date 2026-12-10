@@ -29,6 +29,7 @@ public class ServerConfigurationTests
         Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_REMOTE_CORECLR_TARGET", null);
         Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_MOBILE_START_TIMEOUT_SECONDS", null);
         Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_BUILD_TIMEOUT_SECONDS", null);
+        Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT", null);
     }
 
     [TestCleanup]
@@ -49,6 +50,7 @@ public class ServerConfigurationTests
         Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_REMOTE_CORECLR_TARGET", null);
         Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_MOBILE_START_TIMEOUT_SECONDS", null);
         Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_BUILD_TIMEOUT_SECONDS", null);
+        Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT", null);
     }
 
     [TestMethod]
@@ -72,6 +74,22 @@ public class ServerConfigurationTests
         Assert.IsNull(config.RemoteCoreclrTargetDirectory);
         Assert.AreEqual(600, config.MobileStartTimeoutSeconds);
         Assert.AreEqual(900, config.BuildTimeoutSeconds);
+        Assert.IsNull(config.PipeTransport);
+    }
+
+    /// <summary>
+    /// Read as written and parsed only when a tool asks for the pipe, like the mobile overrides:
+    /// a broken one must not take down a server that may never be asked for it
+    /// </summary>
+    [TestMethod]
+    public void LoadFromEnvironment_PipeTransport_IsReadUnchecked()
+    {
+        Environment.SetEnvironmentVariable("DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT", "{ not json");
+
+        var config = ServerConfiguration.LoadFromEnvironment();
+
+        Assert.AreEqual("{ not json", config.PipeTransport);
+        Assert.IsNull(config.Validate());
     }
 
     /// <summary>

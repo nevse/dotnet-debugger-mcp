@@ -43,7 +43,12 @@ public static class InputValidation
     /// exist fails deep inside the debugger with "Process start failed", and a project file is the
     /// mistake worth naming: what runs is build output, not a project.
     /// </summary>
-    public static string ValidateProgramPath(string programPath)
+    /// <param name="throughPipe">
+    /// Whether the debugger behind a pipe transport launches it. That one may see a file system of
+    /// its own - a container's - so a program this machine does not have is not refused for that,
+    /// but it then has to be a .dll: see <see cref="RequireRemoteDotNetProgram"/>.
+    /// </param>
+    public static string ValidateProgramPath(string programPath, bool throughPipe = false)
     {
         if (string.IsNullOrWhiteSpace(programPath))
             throw new ArgumentException("Program path cannot be empty", nameof(programPath));
@@ -53,6 +58,9 @@ public static class InputValidation
                 $"{programPath} is a project, not a program. Build it and pass the .dll or the " +
                 "executable next to it, usually under bin/Debug/<framework>.",
                 nameof(programPath));
+
+        if (throughPipe && !File.Exists(programPath))
+            return RequireRemoteDotNetProgram(programPath);
 
         var fullPath = Path.GetFullPath(programPath);
 
@@ -80,8 +88,10 @@ public static class InputValidation
     {
         var directory = Path.GetDirectoryName(fullPath)!;
         var isAssembly = Path.GetExtension(fullPath).Equals(".dll", StringComparison.OrdinalIgnoreCase);
-        // App.dll and App.exe both name the app App; an apphost on macOS and Linux has no extension
+        // App.dll and App.exe both name the app App; an apphost on macOS and Linux has no extension.
+        // An App.exe off Windows is a Windows apphost, run under Wine through a pipe transport.
         var name = isAssembly || OperatingSystem.IsWindows()
+            || Path.GetExtension(fullPath).Equals(".exe", StringComparison.OrdinalIgnoreCase)
             ? Path.GetFileNameWithoutExtension(fullPath)
             : Path.GetFileName(fullPath);
 
@@ -100,6 +110,32 @@ public static class InputValidation
                     + "beside it. A single-file publish has neither and cannot be debugged; build "
                     + "without PublishSingleFile and pass the output.",
             "programPath");
+    }
+
+    /// <summary>
+    /// A program only the far side of a pipe has - one inside a container, say - cannot be checked
+    /// for the files beside it, since they are not here either. What can still be held to is the
+    /// point of that check: the debugger runs a .dll through the dotnet muxer, so naming a shell or
+    /// any other native program is still refused. An apphost, which would be run directly, has to be
+    /// on this machine as well, where it is checked like any other. The path is kept as written: it
+    /// is the far side's, and resolving it against this machine's current directory would be wrong.
+    /// </summary>
+    private static string RequireRemoteDotNetProgram(string programPath)
+    {
+        if (!programPath.StartsWith('/') && !Path.IsPathRooted(programPath))
+            throw new ArgumentException(
+                $"There is no file at {programPath} on this machine. A program only the debugger behind "
+                + "the pipe can see has to be given by its absolute path there.",
+                "programPath");
+
+        if (!Path.GetExtension(programPath).Equals(".dll", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException(
+                $"There is no file at {programPath} on this machine, so it cannot be checked to be a .NET "
+                + "app. Through a pipe, a program only the far side has is accepted as the app's .dll, "
+                + "which the debugger there runs with dotnet; pass that.",
+                "programPath");
+
+        return programPath;
     }
 
     /// <summary>
@@ -165,7 +201,11 @@ public static class InputValidation
                 nameof(environment));
     }
 
-    public static void ValidateWorkingDirectory(string? workingDirectory)
+    /// <param name="throughPipe">
+    /// Whether the debugger behind a pipe transport uses it, which may see directories this machine
+    /// does not: then only an absolute path is required
+    /// </param>
+    public static void ValidateWorkingDirectory(string? workingDirectory, bool throughPipe = false)
     {
         if (workingDirectory is null)
             return;
@@ -173,8 +213,38 @@ public static class InputValidation
         if (string.IsNullOrWhiteSpace(workingDirectory))
             throw new ArgumentException("Working directory cannot be blank", nameof(workingDirectory));
 
+        if (throughPipe && !Directory.Exists(workingDirectory))
+        {
+            if (!workingDirectory.StartsWith('/') && !Path.IsPathRooted(workingDirectory))
+                throw new ArgumentException(
+                    $"There is no directory at {workingDirectory} on this machine. One only the debugger "
+                    + "behind the pipe can see has to be given by its absolute path there.",
+                    nameof(workingDirectory));
+
+            return;
+        }
+
         if (!Directory.Exists(workingDirectory))
             throw new ArgumentException($"There is no directory at {workingDirectory}", nameof(workingDirectory));
+    }
+
+    /// <summary>
+    /// A source map pairs the directory a module was built in, as its PDB records it, with the one
+    /// the sources are in here. An empty side would match every path or turn them all into nothing.
+    /// </summary>
+    public static void ValidateSourceFileMap(IReadOnlyDictionary<string, string>? sourceFileMap)
+    {
+        if (sourceFileMap is null)
+            return;
+
+        foreach (var (builtIn, here) in sourceFileMap)
+        {
+            if (string.IsNullOrWhiteSpace(builtIn) || string.IsNullOrWhiteSpace(here))
+                throw new ArgumentException(
+                    "Each source_file_map entry maps the directory the program was built in to the one its "
+                    + $"sources are in here, and neither can be empty: \"{builtIn}\" -> \"{here}\"",
+                    nameof(sourceFileMap));
+        }
     }
 
     public static void ValidateOutputLineCount(int maxLines)

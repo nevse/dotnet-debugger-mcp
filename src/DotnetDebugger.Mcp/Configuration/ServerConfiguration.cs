@@ -124,6 +124,16 @@ public class ServerConfiguration
     public int BuildTimeoutSeconds { get; set; } = 900;
 
     /// <summary>
+    /// A debugger to relay a session to, for a process this machine cannot debug directly - a
+    /// Windows app under Wine above all. The pipeTransport of a VS Code launch configuration as a
+    /// JSON object, or the path of a file holding one; see PipeTransport. Unset, the pipe_transport
+    /// option of launch_program and attach_through_pipe are refused. Meant for the person running
+    /// the server, since it names a program to run; the agent can only choose to use it.
+    /// Environment variable: DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT
+    /// </summary>
+    public string? PipeTransport { get; set; }
+
+    /// <summary>
     /// Server version, as reported to the client over MCP. Read from the assembly rather than
     /// written here, because the package version comes from the release tag at pack time and a
     /// constant would go stale the moment the two disagreed - which, being cosmetic, nobody notices.
@@ -233,6 +243,10 @@ public class ServerConfiguration
         {
             config.BuildTimeoutSeconds = parsedBuildTimeout;
         }
+
+        // Kept as written, like the mobile overrides: a wrong one is reported to whoever asks for the
+        // pipe, rather than taking down a server that may never be asked
+        config.PipeTransport = Environment.GetEnvironmentVariable(Debugging.PipeTransport.SettingName);
 
         // Diagnostics
         var diagnostics = Environment.GetEnvironmentVariable("DOTNET_DEBUGGER_MCP_ENABLE_DIAGNOSTICS");

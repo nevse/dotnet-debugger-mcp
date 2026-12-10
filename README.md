@@ -30,6 +30,8 @@ costs the debug session rather than the server.
 - Debug more than one process at once, each with its own breakpoints and stops
 - Debug a .NET MAUI app on an Android emulator or phone, an iOS simulator or device, or this Mac as
   a Mac Catalyst app - building it and stopping before its first line, same as a desktop program
+- Debug through a pipe transport where no local debugger can reach, such as a Windows app under
+  Wine or an app inside a container
 - Search embedded documentation on ICorDebug, the Debug Adapter Protocol and expression evaluation
 
 ## What it cannot do
@@ -212,6 +214,7 @@ The annotations are hints, and a client is free to ignore them.
 |---|---|---|
 | `list_dotnet_processes` | List the .NET processes running on this machine | read-only |
 | `attach_to_process` | Attach the debugger to a running .NET process | runs code |
+| `attach_through_pipe` | Attach to a process on the far side of the pipe transport | runs code |
 | `launch_program` | Prepare a program to run under the debugger, stopped before it starts | runs code |
 | `start_program` | Run the program prepared by `launch_program` | runs code |
 | `get_process_status` | Report whether the session is running, stopped, and where | read-only |
@@ -365,7 +368,7 @@ anything its user can, an agent able to write and build code can launch what it 
 `dotnet` CLI, building and running any project included. `evaluate_expression` can call
 `Process.Start` in whatever is being debugged. What the check stops is the agent naming a native
 program directly. Treat a client that allows this server's tools as one that allows a shell, and
-confirm `launch_program`, `evaluate_expression`, `build_mobile_app` and `attach_to_process` calls rather
+confirm `launch_program`, `evaluate_expression`, `build_mobile_app`, `attach_to_process` and `attach_through_pipe` calls rather
 than approving them automatically, along with `set_breakpoint` and `set_function_breakpoint`, whose
 condition is code run at every hit. All of these are annotated as destructive and open-world, together
 with `start_program` and `launch_mobile_app` (see [Tools](#tools)), so a client that honours the
@@ -519,6 +522,105 @@ Some notes on what each platform does:
 could be pointed at. Everything else - breakpoints, stepping, locals, expressions, exceptions -
 behaves exactly as it does locally.
 
+### Debugging through a pipe transport
+
+Some processes cannot be debugged from this machine directly: a Windows app running under Wine, or an
+app inside a container. clrdbg's pipe transport handles them. The debugger this server ships starts a
+program, which runs a second clrdbg next to the app - `wine` with the Windows build of clrdbg,
+`docker exec` with the Linux one, and so on - and relays the whole session to it over that program's
+standard input and output. The far-side debugger sees the app as a local process, so breakpoints,
+stepping, locals, expressions and exceptions behave as they do locally.
+
+**Setting it up.** The person running the server sets `DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT` to the
+`pipeTransport` of a VS Code launch configuration, as a JSON object or as the path of a file holding
+one:
+
+```jsonc
+{
+    "pipeProgram": "/path/to/program",
+    "pipeArgs": [ "...", "/path/to/clrdbg" ],
+    "pipeEnv": { "NAME": "value" }
+}
+```
+
+`pipeProgram` is started with `pipeArgs`, and with the server's environment plus `pipeEnv`. These are
+the only properties the debugger reads, so any other one is refused rather than ignored. Nothing is
+expanded, `~` included, so write paths out in full. The far-side clrdbg comes from the
+[clrdbg releases](https://github.com/JaneySprings/clrdbg/releases), built for the platform it runs on.
+It is not in this package. A broken setting does not stop the server; it is reported to the tool that
+asks for the pipe.
+
+The setting names a program to run, so only the person running the server can set it. The agent can
+only choose to use it, and only that one pipe: a second target needs a second entry for this server in
+the client's configuration.
+
+**Using it.** `launch_program` with `pipe_transport: true` starts the program on the far side, and
+`attach_through_pipe` attaches to a process already running there. `process` is a pid as the far side
+sees it, or a process name that matches exactly one process there. Everything after that is an
+ordinary session.
+
+**What differs from a local session:**
+
+- **Process ids are the far side's.** `process_id` is a pid inside Wine or the container, not one of
+  this machine. `list_dotnet_processes` does not show those processes, and `attach_to_process` cannot
+  reach them.
+- **Programs.** A program this machine also has is checked like any other. A program only the far side
+  has cannot be checked, so it is accepted only as the app's `.dll`, by its absolute path there. The
+  debugger runs a `.dll` through `dotnet`, so that host has to be on the far side.
+- **Sources.** Breakpoints are set by this machine's paths. If the app was built where the paths are
+  different, pass `source_file_map` to `launch_program` or `attach_through_pipe`: the build directory
+  the PDBs name, mapped to the one the sources are in here, such as `{"/src": "/Users/me/app"}`. Without
+  it, no breakpoint binds, because the far-side debugger cannot read your files to match them by
+  content. Stops come back by your paths.
+- **Detach rather than kill.** Detaching leaves an attached process running and kills a launched one,
+  as it does locally.
+
+#### Example: a Windows app under Wine
+
+Wine runs a Windows-only app, such as WinForms or WPF, as a Windows process. The Windows build of
+clrdbg, run in the same Wine prefix, can debug it.
+
+```json
+{
+    "pipeProgram": "/path/to/wine",
+    "pipeArgs": [ "/path/to/clrdbg-win-x64/clrdbg.exe" ],
+    "pipeEnv": { "WINEPREFIX": "/path/to/prefix", "WINEDEBUG": "-all" }
+}
+```
+
+- The prefix needs the Windows .NET runtime the app targets.
+- Build the app for Windows with portable PDBs, and launch its `.exe` with `pipe_transport: true`.
+  Given the `.dll`, the app runs under `dotnet.exe`, and `Environment.ProcessPath` then points there
+  instead of at the app.
+- Wine resolves this machine's paths through its `Z:` drive, so no source map is needed.
+- To attach, pass the executable's name without `.exe`.
+- If the debugger behind the pipe dies while it is attached, Windows kills the app with it.
+- Pausing a GUI app usually stops it in native code. Evaluate in a managed frame further down the stack.
+
+#### Example: an app in a Docker container
+
+`docker exec` runs the Linux build of clrdbg inside the container. Copy or mount it into the container
+first, and pick the build that matches the container's architecture and C library.
+
+```json
+{
+    "pipeProgram": "/path/to/docker",
+    "pipeArgs": [ "exec", "-i", "<container>", "/path/in/container/clrdbg" ]
+}
+```
+
+- Pass `-i` and not `-t`: a terminal in between would corrupt the protocol. `docker compose exec`
+  needs `-T` for the same reason.
+- The debugger runs as the user `docker exec` runs as, and can reach what that user can.
+- An image that builds the app itself names its own build directory in the PDBs, so pass
+  `source_file_map`. Keep the PDBs in the image. A Debug build debugs best: in an optimized one,
+  locals can be unavailable, and Just My Code treats the app as not your code.
+- To attach, pass the container's pid for the app, or its process name (`dotnet` for an app started
+  as `dotnet App.dll`).
+
+Any other program that runs clrdbg at the far end of its standard input and output works the same way,
+`kubectl exec -i` or `ssh` for example.
+
 ### How failures are reported
 
 Every tool reports a failure the same way:
@@ -571,6 +673,7 @@ Set these as environment variables in your client's configuration:
 | `DOTNET_DEBUGGER_MCP_REMOTE_CORECLR_TARGET` | A `remote-target` directory to use instead of the bundled one | bundled |
 | `DOTNET_DEBUGGER_MCP_MOBILE_START_TIMEOUT_SECONDS` | Bounds `start_program` for a mobile app, which boots the emulator, installs and launches | `600` |
 | `DOTNET_DEBUGGER_MCP_BUILD_TIMEOUT_SECONDS` | Bounds `build_mobile_app` | `900` |
+| `DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT` | A debugger to relay sessions to, as a VS Code `pipeTransport` object or the path of a file holding one. See [Debugging through a pipe transport](#debugging-through-a-pipe-transport) | unset |
 
 ## Troubleshooting
 

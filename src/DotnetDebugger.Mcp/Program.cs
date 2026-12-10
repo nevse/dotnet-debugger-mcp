@@ -84,6 +84,10 @@ class Program
         logger.LogInformation("  Operation Timeout: {Timeout}s", config.OperationTimeoutSeconds);
         logger.LogInformation("  Expression Eval Timeout: {EvalTimeout}ms", config.ExpressionEvaluationTimeoutMs);
         logger.LogInformation("  Diagnostics: {Diagnostics}", config.EnableDiagnostics ? "Enabled" : "Disabled");
+        // Whether it is usable is only found out when a tool asks for it, so only its presence is
+        // logged, and not what it holds: its environment can carry anything
+        logger.LogInformation("  Pipe Transport: {PipeTransport}",
+            string.IsNullOrWhiteSpace(config.PipeTransport) ? "Not configured" : "Configured");
 
         await host.RunAsync();
     }

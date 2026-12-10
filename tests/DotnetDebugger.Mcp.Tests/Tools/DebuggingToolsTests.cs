@@ -314,4 +314,44 @@ public class DebuggingToolsTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    /// <summary>
+    /// The pipe transport names a program to run, so only the person running the server can set it.
+    /// Without it, asking for the pipe is refused before a session is taken, and the refusal says
+    /// what would have to be set.
+    /// </summary>
+    [TestMethod]
+    public void PipeTransport_NotConfigured_IsRefusedWithoutOpeningASession()
+    {
+        var tools = Tools();
+        var directory = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), $"launch-{Guid.NewGuid():N}")).FullName;
+
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "App.exe"), string.Empty);
+            File.WriteAllText(Path.Combine(directory, "App.dll"), string.Empty);
+            File.WriteAllText(Path.Combine(directory, "App.runtimeconfig.json"), string.Empty);
+
+            StringAssert.Contains(
+                Error(tools.LaunchProgram(Path.Combine(directory, "App.exe"), pipe_transport: true)),
+                "DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT");
+            StringAssert.Contains(Error(tools.AttachThroughPipe("App")), "DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT");
+
+            Assert.AreEqual(0, Parse(tools.ListSessions()).GetProperty("count").GetInt32());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void AttachThroughPipe_Misconfigured_NamesTheProblem()
+    {
+        var tools = Tools(new ServerConfiguration { PipeTransport = """{ "debuggerPath": "/dbg/clrdbg.exe" }""" });
+
+        StringAssert.Contains(Error(tools.AttachThroughPipe("App")), "debuggerPath");
+        StringAssert.Contains(Error(tools.AttachThroughPipe(" ")), "process cannot be empty");
+    }
 }
