@@ -64,7 +64,7 @@ works everywhere. There is nothing to clone or build.
 **Claude Code**, for the current project:
 
 ```bash
-claude mcp add dotnet-debugger -- dotnet tool exec DotnetDebugger.Mcp --version 0.8.0 --yes
+claude mcp add dotnet-debugger -- dotnet tool exec DotnetDebugger.Mcp --version 0.9.0 --yes
 ```
 
 Add `--scope user` to make it available in every project, or `--scope project` to write a `.mcp.json`
@@ -79,7 +79,7 @@ workspace. VS Code calls the section `servers`, not `mcpServers`:
     "dotnet-debugger": {
       "type": "stdio",
       "command": "dotnet",
-      "args": ["tool", "exec", "DotnetDebugger.Mcp", "--version", "0.8.0", "--yes"]
+      "args": ["tool", "exec", "DotnetDebugger.Mcp", "--version", "0.9.0", "--yes"]
     }
   }
 }
@@ -93,13 +93,13 @@ workspace. VS Code calls the section `servers`, not `mcpServers`:
   "mcpServers": {
     "dotnet-debugger": {
       "command": "dotnet",
-      "args": ["tool", "exec", "DotnetDebugger.Mcp", "--version", "0.8.0", "--yes"]
+      "args": ["tool", "exec", "DotnetDebugger.Mcp", "--version", "0.9.0", "--yes"]
     }
   }
 }
 ```
 
-`dnx DotnetDebugger.Mcp --version 0.8.0 --yes` is the shorter equivalent, and the form NuGet.org
+`dnx DotnetDebugger.Mcp --version 0.9.0 --yes` is the shorter equivalent, and the form NuGet.org
 suggests. Prefer `dotnet tool exec` in a client launched from a desktop environment rather than from a
 shell: `dnx` lives in the SDK directory, which such a client often does not have on its `PATH`, while
 `dotnet` reliably is.
@@ -119,7 +119,7 @@ latest is on [nuget.org](https://www.nuget.org/packages/DotnetDebugger.Mcp).
 Installing the tool once instead avoids the resolution step on every start:
 
 ```bash
-dotnet tool install -g DotnetDebugger.Mcp --version 0.8.0
+dotnet tool install -g DotnetDebugger.Mcp --version 0.9.0
 ```
 
 The command is then `dotnet-debugger-mcp`, with no arguments. This needs `~/.dotnet/tools` on your
@@ -648,7 +648,7 @@ Set these as environment variables in your client's configuration:
   "mcpServers": {
     "dotnet-debugger": {
       "command": "dotnet",
-      "args": ["tool", "exec", "DotnetDebugger.Mcp", "--version", "0.8.0", "--yes"],
+      "args": ["tool", "exec", "DotnetDebugger.Mcp", "--version", "0.9.0", "--yes"],
       "env": {
         "DOTNET_DEBUGGER_MCP_LOG_LEVEL": "Debug"
       }
@@ -708,7 +708,7 @@ To see what the server is doing, set `DOTNET_DEBUGGER_MCP_LOG_LEVEL=Trace` and
 `DOTNET_DEBUGGER_MCP_ENABLE_DIAGNOSTICS=true`, or run it directly and watch stderr:
 
 ```bash
-dotnet tool exec DotnetDebugger.Mcp --version 0.8.0 --yes
+dotnet tool exec DotnetDebugger.Mcp --version 0.9.0 --yes
 ```
 
 ## Development
