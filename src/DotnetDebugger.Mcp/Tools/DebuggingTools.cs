@@ -76,7 +76,8 @@ public sealed class DebuggingTools
         "Attach the debugger to a .NET process by process ID. Attaching while another process is " +
         "already being debugged opens a second session instead of failing, up to " +
         "DOTNET_DEBUGGER_MCP_MAX_SESSIONS (one by default). The session_id in the response is what the other " +
-        "tools take to say which process they mean; it can be omitted while only one session is open.")]
+        "tools take to say which process they mean; it can be omitted while only one session is open. " +
+        "A Windows app running under Wine is not attached to here but with attach_through_pipe.")]
     public string AttachToProcess(int process_id, int? session_id = null)
     {
         try
@@ -134,6 +135,57 @@ public sealed class DebuggingTools
     }
 
     [McpServerTool(Destructive = true, OpenWorld = true), Description(
+        "Attach to a .NET process through the server's pipe transport: the debugger it starts at the " +
+        "other end of the pipe attaches to one of its own processes, and this session drives it from " +
+        "here. That is how a Windows app running under Wine is debugged, with the win-x64 debugger " +
+        "inside the same Wine prefix, and an app in a Docker container, with the Linux debugger " +
+        "inside the container. Refused unless the person running the server configured " +
+        "DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT. process is a process name - the executable's without .exe, " +
+        "or 'dotnet' for an app started as 'dotnet App.dll' - or a pid as the far side sees it: a " +
+        "Windows pid under Wine, the container's own (often 1) in Docker, and not one " +
+        "list_dotnet_processes shows. A name has to match exactly one process. The process has " +
+        "to be running already. When the program was built somewhere its sources are not at the " +
+        "same path - in a container image, say - pass source_file_map, the directory its PDBs name " +
+        "mapped to the one the sources are in here ({\"/src\": \"/Users/me/app\"}); without it no " +
+        "breakpoint binds. Everything after the attach works as it does for attach_to_process, " +
+        "and detaching leaves the process running. Keep the session until you detach: under Wine, " +
+        "if the debugger behind the pipe is killed instead, Windows kills the process it was attached to.")]
+    public string AttachThroughPipe(
+        string process,
+        int? session_id = null,
+        Dictionary<string, string>? source_file_map = null)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(process))
+                throw new ArgumentException("process cannot be empty: pass the process name or its pid", nameof(process));
+
+            InputValidation.ValidateSourceFileMap(source_file_map);
+
+            var pipe = PipeTransport.FromSetting(_configuration.PipeTransport);
+
+            var session = _sessionManager.AcquireForDebuggee(session_id);
+            session.AttachThroughPipe(process, pipe, source_file_map).GetAwaiter().GetResult();
+
+            var response = new
+            {
+                success = true,
+                session_id = session.SessionId,
+                process_id = session.ProcessId,
+                process_name = session.ProcessName,
+                through_pipe = true,
+                message = $"Successfully attached to process {process.Trim()} through {Path.GetFileName(pipe.Program)}"
+            };
+
+            return JsonSerializer.Serialize(response, new JsonSerializerOptions { WriteIndented = true });
+        }
+        catch (Exception ex)
+        {
+            return DebuggerErrors.ErrorResponse(ex);
+        }
+    }
+
+    [McpServerTool(Destructive = true, OpenWorld = true), Description(
         "Launch a .NET program under the debugger without running it yet. This is the only way to " +
         "debug what happens at startup: breakpoints set now are in place before the first line " +
         "executes. Pass the built program - the .dll or the executable next to it - not a project " +
@@ -151,7 +203,16 @@ public sealed class DebuggingTools
         "directory and environment, applicationUrl becoming ASPNETCORE_URLS; args and " +
         "working_directory given here replace the profile's, and environment is added over it. " +
         "Values are used literally - $(...) and %VAR% are not expanded - executablePath is ignored, " +
-        "and only 'Project' profiles are accepted.")]
+        "and only 'Project' profiles are accepted. " +
+        "pipe_transport: true runs the program behind the debugger the server's pipe transport starts " +
+        "instead of on this machine, and is refused unless the person running the server configured " +
+        "DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT. Under Wine, pass the Windows apphost, App.exe, built for " +
+        "win-x64, by this machine's path. In a container, pass the path the container sees: a " +
+        "program this machine does not have is accepted only as the app's .dll. " +
+        "source_file_map maps the directory the program's PDBs name to the one its sources are in " +
+        "here ({\"/src\": \"/Users/me/app\"}) when it was built elsewhere - in a container image, say - " +
+        "and no breakpoint binds without it then. Everything after the launch works as usual, but " +
+        "process_id is the far side's pid.")]
     public string LaunchProgram(
         string program_path,
         string[]? args = null,
@@ -159,11 +220,17 @@ public sealed class DebuggingTools
         Dictionary<string, string>? environment = null,
         int? session_id = null,
         string? project_path = null,
-        string? launch_profile = null)
+        string? launch_profile = null,
+        bool pipe_transport = false,
+        Dictionary<string, string>? source_file_map = null)
     {
         try
         {
-            var program = InputValidation.ValidateProgramPath(program_path);
+            // Read before anything is set up, so a server without one refuses before taking a session
+            var pipe = pipe_transport ? PipeTransport.FromSetting(_configuration.PipeTransport) : null;
+
+            var program = InputValidation.ValidateProgramPath(program_path, throughPipe: pipe is not null);
+            InputValidation.ValidateSourceFileMap(source_file_map);
 
             if (launch_profile is not null && project_path is null)
                 throw new ArgumentException(
@@ -184,10 +251,13 @@ public sealed class DebuggingTools
             if (profile is not null)
                 (arguments, workingDirectory, launchEnvironment) = profile.Apply(args, working_directory, environment);
 
-            InputValidation.ValidateWorkingDirectory(workingDirectory);
+            InputValidation.ValidateWorkingDirectory(workingDirectory, throughPipe: pipe is not null);
 
             var session = _sessionManager.AcquireForDebuggee(session_id);
-            session.Launch(program, arguments, workingDirectory, launchEnvironment).GetAwaiter().GetResult();
+            session.Launch(
+                    program, arguments, workingDirectory, launchEnvironment,
+                    pipeTransport: pipe, sourceFileMap: source_file_map)
+                .GetAwaiter().GetResult();
 
             var response = new
             {
@@ -195,6 +265,7 @@ public sealed class DebuggingTools
                 session_id = session.SessionId,
                 program,
                 launch_profile = profile?.Name,
+                through_pipe = pipe is not null,
                 started = false,
                 message = "Launched but not started. Set breakpoints now - they will be in place " +
                     "before the program runs - then call start_program."
@@ -534,6 +605,10 @@ public sealed class DebuggingTools
                 session_id = session.SessionId,
                 is_attached = state.IsAttached,
                 process_id = state.ProcessId,
+                // Set only for an attach through a pipe made by name
+                process_name = state.ProcessName,
+                // The pid is then the far side's - a Windows pid under Wine - not one of this machine
+                through_pipe = state.ThroughPipe,
                 program = state.LaunchedProgram,
                 started = state.Started,
                 is_running = state.IsRunning,
@@ -597,6 +672,8 @@ public sealed class DebuggingTools
                     {
                         session_id = s.SessionId,
                         process_id = state.ProcessId,
+                        process_name = state.ProcessName,
+                        through_pipe = state.ThroughPipe,
                         program = state.LaunchedProgram,
                         started = state.Started,
                         is_attached = state.IsAttached,
@@ -631,6 +708,8 @@ public sealed class DebuggingTools
             // nothing
             var session = _sessionManager.Resolve(session_id);
             var processId = session.ProcessId;
+            // An attach through a pipe made by name has no pid until the debugger reports one
+            var process = processId?.ToString() ?? session.ProcessName;
             var launchedProgram = session.LaunchedProgram;
             // Read before the close, which resets the phase. A launched program that was never
             // started has no process, so nothing is killed and saying so would be wrong.
@@ -650,18 +729,18 @@ public sealed class DebuggingTools
                 // pid first would describe a program we killed as a process we detached from. The pid
                 // is named in the two warnings, because a program that may have survived is one the
                 // caller now has to go and look for.
-                message = (launchedProgram, hasStarted, processId, released) switch
+                message = (launchedProgram, hasStarted, process, released) switch
                 {
                     (not null, true, _, true) => $"Session {session_id} closed and {launchedProgram} killed",
-                    (not null, true, var pid, false) =>
+                    (not null, true, _, false) =>
                         $"Session {session_id} closed, but the debugger never confirmed terminating "
-                        + $"{launchedProgram}{Pid(pid)}, which may still be running",
+                        + $"{launchedProgram}{Pid(processId)}, which may still be running",
                     (not null, false, _, _) => $"Session {session_id} closed, {launchedProgram} was never started",
                     (null, _, not null, true) =>
-                        $"Session {session_id} closed and detached from process {processId.Value}",
+                        $"Session {session_id} closed and detached from process {process}",
                     (null, _, not null, false) =>
                         $"Session {session_id} closed, but the debugger never confirmed releasing process "
-                        + $"{processId.Value}, which may still be suspended",
+                        + $"{process}, which may still be suspended",
                     _ => $"Session {session_id} closed"
                 }
             };
@@ -700,6 +779,7 @@ public sealed class DebuggingTools
             }
 
             var processId = session.ProcessId;
+            var process = processId?.ToString() ?? session.ProcessName;
             var launchedProgram = session.LaunchedProgram;
             // Read before the detach, which resets the phase. A launched program that was never
             // started has no process, so nothing is killed and saying so would be wrong.
@@ -720,8 +800,8 @@ public sealed class DebuggingTools
                         $"The debugger never confirmed terminating {launchedProgram}{Pid(processId)}, "
                         + "which may still be running",
                     (not null, false, _) => $"Discarded {launchedProgram}, which was never started",
-                    (null, _, true) => $"Successfully detached from process {processId}",
-                    _ => $"The debugger never confirmed releasing process {processId}, which may still be suspended"
+                    (null, _, true) => $"Successfully detached from process {process}",
+                    _ => $"The debugger never confirmed releasing process {process}, which may still be suspended"
                 }
             };
 

@@ -3,6 +3,8 @@ using DotnetDebugger.Mcp.Logging;
 
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol;
 
+using Newtonsoft.Json.Linq;
+
 namespace DotnetDebugger.Mcp.Debugging;
 
 /// <summary>
@@ -73,6 +75,11 @@ public class DebugSession : IDisposable
     private SessionPhase _phase = SessionPhase.Idle;
     private string? _launchedProgram;
     private int? _processId;
+    // The process as the caller named it when that was by name, which only an attach through a pipe
+    // does. Its pid is the far side's to find, and arrives later in the debugger's process event.
+    private string? _processName;
+    // Whether the debuggee is behind a pipe transport, so its pid is not one of this machine's
+    private bool _throughPipe;
     // Only ever set for a program this session launched, see OnDebuggerExited
     private int? _exitCode;
     private bool _disposed;
@@ -268,7 +275,10 @@ public class DebugSession : IDisposable
     /// <summary>
     /// The process being debugged. Known immediately when attaching, because the caller named it, and
     /// from the debugger's own process event when this session launched the program - which arrives
-    /// during start, so it is null between launch and start, when no process exists yet.
+    /// during start, so it is null between launch and start, when no process exists yet. An attach
+    /// through a pipe made by name learns it the same way, from the process event the debugger at the
+    /// far end sends. Through a pipe it is that side's pid - a Windows one under Wine - and not a pid
+    /// of this machine.
     /// </summary>
     public int? ProcessId
     {
@@ -277,6 +287,20 @@ public class DebugSession : IDisposable
             lock (_stateLock)
             {
                 return _processId;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The name an attach through a pipe was made by, or null when the process was named by pid
+    /// </summary>
+    public string? ProcessName
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _processName;
             }
         }
     }
@@ -363,20 +387,50 @@ public class DebugSession : IDisposable
     /// <summary>
     /// Attach to a process
     /// </summary>
-    public async Task Attach(int processId)
+    public Task Attach(int processId) => AttachCore(processId, null, null, null);
+
+    /// <summary>
+    /// Attach, through the debugger a pipe transport starts, to one of the processes on its side.
+    /// <paramref name="process"/> is a pid or a process name as that side sees it: under Wine a
+    /// Windows pid, or the executable's name without .exe, which is what is usually known.
+    /// <paramref name="sourceFileMap"/> pairs the directory the program was built in with the one its
+    /// sources are in here, for a program built elsewhere - in a container image, typically.
+    /// </summary>
+    public Task AttachThroughPipe(
+        string process, PipeTransport pipeTransport, IReadOnlyDictionary<string, string>? sourceFileMap = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(process);
+        ArgumentNullException.ThrowIfNull(pipeTransport);
+
+        var trimmed = process.Trim();
+
+        return int.TryParse(trimmed, out var processId) && processId > 0
+            ? AttachCore(processId, null, pipeTransport, sourceFileMap)
+            : AttachCore(null, trimmed, pipeTransport, sourceFileMap);
+    }
+
+    private async Task AttachCore(
+        int? processId,
+        string? processName,
+        PipeTransport? pipeTransport,
+        IReadOnlyDictionary<string, string>? sourceFileMap)
     {
         DapDebugger debugger;
         IReadOnlyList<string> filters;
         string? typeCondition;
+        var described = processId is { } id ? $"process {id}" : $"process {processName}";
 
         lock (_stateLock)
         {
-            debugger = TakeOverSession($"Process ID: {processId}", "Attaching");
+            debugger = TakeOverSession(
+                pipeTransport is null ? described : $"{described} through {pipeTransport.Program}", "Attaching");
 
             filters = FiltersFor(_exceptionBreakMode);
             typeCondition = TypeConditionFor(_exceptionBreakMode, _exceptionTypes, _exceptionTypesAreExcluded);
 
             _processId = processId;
+            _processName = processName;
+            _throughPipe = pipeTransport is not null;
             _phase = SessionPhase.Live;
             _isRunning = true;
         }
@@ -384,15 +438,17 @@ public class DebugSession : IDisposable
         try
         {
             await debugger.Attach(
-                processId, _justMyCode, _allowFuncEval, filters, typeCondition, _operationTimeout);
+                processId is { } pid ? new JValue(pid) : new JValue(processName),
+                _justMyCode, _allowFuncEval, filters, typeCondition, _operationTimeout, pipeTransport,
+                sourceFileMap);
 
             // The attach is handed to a fire-and-forget task inside the adapter, so the process is
             // still unusable when configurationDone returns. Threads stay empty until the process
             // exists, which makes it the cheapest signal that the attach has actually landed.
             if (!WaitFor(() => debugger.GetThreads().Count > 0, _operationTimeout))
-                throw new TimeoutException($"Timed out waiting to attach to process {processId}");
+                throw new TimeoutException($"Timed out waiting to attach to {described}");
 
-            McpLogger.LogDebugSessionEvent(_sessionId, "Attached", $"Successfully attached to process {processId}");
+            McpLogger.LogDebugSessionEvent(_sessionId, "Attached", $"Successfully attached to {described}");
         }
         catch (Exception ex)
         {
@@ -411,7 +467,9 @@ public class DebugSession : IDisposable
         IReadOnlyList<string>? arguments = null,
         string? workingDirectory = null,
         IReadOnlyDictionary<string, string>? environment = null,
-        MobileLaunchOptions? mobile = null)
+        MobileLaunchOptions? mobile = null,
+        PipeTransport? pipeTransport = null,
+        IReadOnlyDictionary<string, string>? sourceFileMap = null)
     {
         DapDebugger debugger;
         IReadOnlyList<string> filters;
@@ -425,6 +483,7 @@ public class DebugSession : IDisposable
             typeCondition = TypeConditionFor(_exceptionBreakMode, _exceptionTypes, _exceptionTypesAreExcluded);
 
             _launchedProgram = program;
+            _throughPipe = pipeTransport is not null;
             _phase = SessionPhase.Prepared;
             _isRunning = false;
             _startTimeout = mobile is null ? _operationTimeout : _mobileStartTimeout;
@@ -442,7 +501,9 @@ public class DebugSession : IDisposable
                 filters,
                 typeCondition,
                 _operationTimeout,
-                mobile);
+                mobile,
+                pipeTransport,
+                sourceFileMap);
 
             McpLogger.LogDebugSessionEvent(_sessionId, "Launched", $"{program}, not started yet");
         }
@@ -882,7 +943,9 @@ public class DebugSession : IDisposable
                 _exceptionsIgnored,
                 _launchedProgram,
                 _phase != SessionPhase.Prepared,
-                _exitCode);
+                _exitCode,
+                _processName,
+                _throughPipe);
         }
     }
 
@@ -1673,6 +1736,8 @@ public class DebugSession : IDisposable
             if (_debugger == null)
             {
                 _processId = null;
+                _processName = null;
+                _throughPipe = false;
                 _launchedProgram = null;
                 _phase = SessionPhase.Idle;
 
@@ -1695,6 +1760,8 @@ public class DebugSession : IDisposable
 
             _debugger = null;
             _processId = null;
+            _processName = null;
+            _throughPipe = false;
             _launchedProgram = null;
             _phase = SessionPhase.Idle;
             _isRunning = false;
@@ -1949,7 +2016,9 @@ public record ExecutionState(
     int ExceptionsIgnored = 0,
     string? LaunchedProgram = null,
     bool Started = true,
-    int? ExitCode = null);
+    int? ExitCode = null,
+    string? ProcessName = null,
+    bool ThroughPipe = false);
 
 /// <summary>
 /// A line the debuggee wrote, and which stream it came out of

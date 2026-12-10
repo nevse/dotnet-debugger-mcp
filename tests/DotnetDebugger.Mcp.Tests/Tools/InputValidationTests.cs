@@ -425,6 +425,97 @@ public class InputValidationTests
         }
     }
 
+    /// <summary>
+    /// A Windows apphost is what runs under Wine through a pipe transport, so App.exe is a .NET app
+    /// off Windows too when App.dll and its runtime configuration are beside it - and a tool.exe is
+    /// still not one beside somebody else's. Without a pipe it would be started directly, so off
+    /// Windows it is refused there.
+    /// </summary>
+    [TestMethod]
+    public void ValidateProgramPath_WindowsAppHost_IsAcceptedThroughAPipeOnEveryPlatform()
+    {
+        var directory = BuildOutput("App.exe", "tool.exe", "App.dll", "App.runtimeconfig.json");
+
+        try
+        {
+            var program = Path.Combine(directory, "App.exe");
+
+            Assert.AreEqual(program, InputValidation.ValidateProgramPath(program, throughPipe: true));
+            Assert.Throws<ArgumentException>(
+                () => InputValidation.ValidateProgramPath(Path.Combine(directory, "tool.exe"), throughPipe: true));
+
+            if (!OperatingSystem.IsWindows())
+                Assert.Throws<ArgumentException>(() => InputValidation.ValidateProgramPath(program));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Through a pipe, the program may be one only the far side has - inside a container - so a path
+    /// this machine lacks is not refused for that. It is kept as written, being the far side's path,
+    /// and has to be a .dll, which the debugger there runs with dotnet: a shell is still refused.
+    /// </summary>
+    [TestMethod]
+    public void ValidateProgramPath_ThroughAPipe_AcceptsOnlyADllThisMachineLacks()
+    {
+        var remote = $"/app-{Guid.NewGuid():N}/App.dll";
+
+        Assert.AreEqual(remote, InputValidation.ValidateProgramPath(remote, throughPipe: true));
+
+        StringAssert.Contains(
+            Assert.Throws<ArgumentException>(
+                () => InputValidation.ValidateProgramPath($"/app-{Guid.NewGuid():N}/App", throughPipe: true)).Message,
+            "app's .dll");
+        StringAssert.Contains(
+            Assert.Throws<ArgumentException>(
+                () => InputValidation.ValidateProgramPath("app/App.dll", throughPipe: true)).Message,
+            "absolute path");
+        Assert.Throws<ArgumentException>(
+            () => InputValidation.ValidateProgramPath(remote, throughPipe: false));
+    }
+
+    /// <summary>
+    /// A program this machine does have is checked as it always is, pipe or not: the far side may
+    /// well be seeing the same file, as Wine does
+    /// </summary>
+    [TestMethod]
+    public void ValidateProgramPath_ThroughAPipe_StillChecksAProgramThatIsHere()
+    {
+        var shell = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.SystemDirectory, "cmd.exe")
+            : "/bin/sh";
+
+        var error = Assert.Throws<ArgumentException>(() => InputValidation.ValidateProgramPath(shell, throughPipe: true));
+
+        StringAssert.Contains(error.Message, "only .NET programs are launched");
+    }
+
+    [TestMethod]
+    public void ValidateWorkingDirectory_ThroughAPipe_NeedsOnlyAnAbsolutePath()
+    {
+        var remote = $"/app-{Guid.NewGuid():N}";
+
+        InputValidation.ValidateWorkingDirectory(remote, throughPipe: true);
+
+        Assert.Throws<ArgumentException>(() => InputValidation.ValidateWorkingDirectory("app", throughPipe: true));
+        Assert.Throws<ArgumentException>(() => InputValidation.ValidateWorkingDirectory(remote));
+    }
+
+    [TestMethod]
+    public void ValidateSourceFileMap_AnEmptySide_IsRefused()
+    {
+        InputValidation.ValidateSourceFileMap(null);
+        InputValidation.ValidateSourceFileMap(new Dictionary<string, string> { ["/src"] = "/Users/me/app" });
+
+        Assert.Throws<ArgumentException>(
+            () => InputValidation.ValidateSourceFileMap(new Dictionary<string, string> { ["/src"] = " " }));
+        Assert.Throws<ArgumentException>(
+            () => InputValidation.ValidateSourceFileMap(new Dictionary<string, string> { [""] = "/Users/me/app" }));
+    }
+
     [TestMethod]
     [DataRow("DOTNET_STARTUP_HOOKS")]
     [DataRow("DOTNET_ADDITIONAL_DEPS")]
@@ -440,6 +531,8 @@ public class InputValidationTests
     [DataRow("LD_PRELOAD")]
     [DataRow("LD_LIBRARY_PATH")]
     [DataRow("DYLD_INSERT_LIBRARIES")]
+    [DataRow("WINEDLLOVERRIDES")]
+    [DataRow("WINEDLLPATH")]
     [DataRow("dotnet_startup_hooks")]
     public void ValidateLaunchEnvironment_CodeInjectingVariable_IsRefused(string name)
     {

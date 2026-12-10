@@ -20,11 +20,11 @@
          carries libdbgshim for every platform at once, the same shape this server ships as.
          RemoteCoreClrLibraries.zip is taken rather than built for its own reason: the host half is
          NativeAOT for six RIDs and the target half needs Xcode and the Android NDK. -->
-    <ClrdbgVersion>18.1.0</ClrdbgVersion>
+    <ClrdbgVersion>18.2.1</ClrdbgVersion>
     <ClrdbgAdapterUrl>https://github.com/JaneySprings/clrdbg/releases/download/$(ClrdbgVersion)/clrdbg_universal.zip</ClrdbgAdapterUrl>
-    <ClrdbgAdapterSha256>d5563dc30ee6d65fb14e0422708fad3214d699fe82d640f29680a9d50d8650df</ClrdbgAdapterSha256>
+    <ClrdbgAdapterSha256>99922a738cf230f2dc4bfd435986beacb920f991531bf595067525d60ef6aa2c</ClrdbgAdapterSha256>
     <RemoteCoreclrLibrariesUrl>https://github.com/JaneySprings/clrdbg/releases/download/$(ClrdbgVersion)/RemoteCoreClrLibraries.zip</RemoteCoreclrLibrariesUrl>
-    <RemoteCoreclrLibrariesSha256>03001c64fd5a6df23028e340301026dd9b1319618521e9cf5a01ab805c055ee9</RemoteCoreclrLibrariesSha256>
+    <RemoteCoreclrLibrariesSha256>17e437fda9ebfda1791a6ef6d10d6e635aa9020ab8a5414d86975d585d34f145</RemoteCoreclrLibrariesSha256>
 
     <!-- Fixes to the debugger are made in a clone of our fork, and this builds the adapter from it
          instead of taking the release's - as an environment variable, so it applies to every command
