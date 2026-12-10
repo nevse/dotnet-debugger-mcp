@@ -67,7 +67,7 @@ public static class InputValidation
         if (!File.Exists(fullPath))
             throw new ArgumentException($"There is no file at {fullPath}", nameof(programPath));
 
-        RequireDotNetProgram(fullPath);
+        RequireDotNetProgram(fullPath, throughPipe);
 
         return fullPath;
     }
@@ -84,14 +84,15 @@ public static class InputValidation
     /// debuggable anyway. This is not a sandbox: an agent able to write files can still build or
     /// assemble something that passes. It stops a ready-made executable from being run.
     /// </summary>
-    private static void RequireDotNetProgram(string fullPath)
+    private static void RequireDotNetProgram(string fullPath, bool throughPipe)
     {
         var directory = Path.GetDirectoryName(fullPath)!;
         var isAssembly = Path.GetExtension(fullPath).Equals(".dll", StringComparison.OrdinalIgnoreCase);
         // App.dll and App.exe both name the app App; an apphost on macOS and Linux has no extension.
-        // An App.exe off Windows is a Windows apphost, run under Wine through a pipe transport.
+        // An App.exe off Windows is a Windows apphost, run under Wine through a pipe transport - and
+        // only there: launched here it would be started directly, whatever it really is.
         var name = isAssembly || OperatingSystem.IsWindows()
-            || Path.GetExtension(fullPath).Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            || (throughPipe && Path.GetExtension(fullPath).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             ? Path.GetFileNameWithoutExtension(fullPath)
             : Path.GetFileName(fullPath);
 
@@ -163,15 +164,17 @@ public static class InputValidation
 
     /// <summary>
     /// Prefixes refused for the same reason: the 32- and 64-bit and per-architecture forms of the
-    /// profiler and runtime-location variables, and every DYLD_ variable, which macOS reads to
-    /// insert or redirect libraries.
+    /// profiler and runtime-location variables, every DYLD_ variable, which macOS reads to insert or
+    /// redirect libraries, and every WINE one, from WINEDLLOVERRIDES and WINEDLLPATH on.
     /// </summary>
     private static readonly string[] RefusedEnvironmentPrefixes =
     [
         "CORECLR_PROFILER",
         "COR_PROFILER",
         "DOTNET_ROOT",
-        "DYLD_"
+        "DYLD_",
+        // Wine's loader takes DLL overrides and search paths from these, and a pipe can launch under Wine
+        "WINE"
     ];
 
     /// <summary>

@@ -428,10 +428,11 @@ public class InputValidationTests
     /// <summary>
     /// A Windows apphost is what runs under Wine through a pipe transport, so App.exe is a .NET app
     /// off Windows too when App.dll and its runtime configuration are beside it - and a tool.exe is
-    /// still not one beside somebody else's
+    /// still not one beside somebody else's. Without a pipe it would be started directly, so off
+    /// Windows it is refused there.
     /// </summary>
     [TestMethod]
-    public void ValidateProgramPath_WindowsAppHost_IsAcceptedOnEveryPlatform()
+    public void ValidateProgramPath_WindowsAppHost_IsAcceptedThroughAPipeOnEveryPlatform()
     {
         var directory = BuildOutput("App.exe", "tool.exe", "App.dll", "App.runtimeconfig.json");
 
@@ -439,9 +440,12 @@ public class InputValidationTests
         {
             var program = Path.Combine(directory, "App.exe");
 
-            Assert.AreEqual(program, InputValidation.ValidateProgramPath(program));
+            Assert.AreEqual(program, InputValidation.ValidateProgramPath(program, throughPipe: true));
             Assert.Throws<ArgumentException>(
-                () => InputValidation.ValidateProgramPath(Path.Combine(directory, "tool.exe")));
+                () => InputValidation.ValidateProgramPath(Path.Combine(directory, "tool.exe"), throughPipe: true));
+
+            if (!OperatingSystem.IsWindows())
+                Assert.Throws<ArgumentException>(() => InputValidation.ValidateProgramPath(program));
         }
         finally
         {
@@ -527,6 +531,8 @@ public class InputValidationTests
     [DataRow("LD_PRELOAD")]
     [DataRow("LD_LIBRARY_PATH")]
     [DataRow("DYLD_INSERT_LIBRARIES")]
+    [DataRow("WINEDLLOVERRIDES")]
+    [DataRow("WINEDLLPATH")]
     [DataRow("dotnet_startup_hooks")]
     public void ValidateLaunchEnvironment_CodeInjectingVariable_IsRefused(string name)
     {
