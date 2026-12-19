@@ -1,0 +1,8 @@
+format = 1
+name = "cm/spruce-setup"
+author = "CM"
+created = "2026-12-19T10:33:09Z"
+base = "51673a48e884eb36f1d1c0e25bf3c5964f5c82af"
+status = "open"
+head = "59149df70aec666375b9204042b85a53609367fa"
+external_id = "r3#01"
