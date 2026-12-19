@@ -1,0 +1,6 @@
+# spruce for CM: main is the clone's local base branch; only journal metadata
+# leaves the clone.
+main = "local"
+
+[journal]
+push = "metadata"
