@@ -384,4 +384,33 @@ public class DebuggingToolsTests
             Directory.Delete(project, recursive: true);
         }
     }
+
+    /// <summary>
+    /// The id of an editor that crashed can be given to another process, which is then younger than
+    /// the file. This process stands in for either one.
+    /// </summary>
+    [TestMethod]
+    public void UnityEditorFind_TellsTheEditorFromALaterProcessWithItsId()
+    {
+        var project = Directory.CreateTempSubdirectory("unity-").FullName;
+
+        try
+        {
+            var instance = Path.Combine(project, "Library", "EditorInstance.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(instance)!);
+            File.WriteAllText(instance, $$"""{ "process_id": {{Environment.ProcessId}} }""");
+
+            Assert.AreEqual(Environment.ProcessId, UnityEditor.Find(project).ProcessId);
+
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            File.SetLastWriteTimeUtc(instance, process.StartTime.ToUniversalTime().AddMinutes(-1));
+
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() => UnityEditor.Find(project));
+            StringAssert.Contains(error.Message, "is not the editor that wrote it");
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+        }
+    }
 }

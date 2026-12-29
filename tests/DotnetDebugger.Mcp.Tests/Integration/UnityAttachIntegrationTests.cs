@@ -10,7 +10,7 @@ namespace DotnetDebugger.Mcp.Tests.Integration;
 /// Attaching to a Unity editor. No runner here has one, so the debuggee stands in for it and a
 /// temporary directory for its project. The debuggee is a copy without its PDB, which is where Unity
 /// leaves a script assembly restored from its build cache: the symbols are only in the project's
-/// Library/ScriptAssemblies, and a breakpoint binds only if the debugger was told about the editor.
+/// Library/ScriptAssemblies, and a breakpoint binds only if the debugger was told to look there.
 /// </summary>
 [TestClass]
 [DoNotParallelize]
@@ -29,9 +29,12 @@ public sealed class UnityAttachIntegrationTests
             CopyDebuggee(Path.GetDirectoryName(program)!, symbols);
 
             using var editor = DebuggeeProcess.StartAssembly(program);
+
+            // clrdbg ignores case and would take the second id, so this attaches only if the debugger
+            // was given the process that was checked rather than the file
             File.WriteAllText(
                 Path.Combine(project, "Library", "EditorInstance.json"),
-                $$"""{ "process_id" : {{editor.ProcessId}}, "version" : "7000.0.0b2" }""");
+                $$"""{ "process_id" : {{editor.ProcessId}}, "Process_Id" : 2147483647, "version" : "7000.0.0b2" }""");
 
             var configuration = new ServerConfiguration();
             using var sessions = new DebugSessionManager(configuration);

@@ -124,8 +124,9 @@ internal sealed class DapDebugger : IDisposable
     /// </param>
     /// <param name="sourceFileMap">See <see cref="AddSourceFileMap"/></param>
     /// <param name="unityEditor">
-    /// The Unity editor being attached to, or null for any other process. The debugger then takes the
-    /// process from the editor's own file rather than from <paramref name="process"/>.
+    /// The Unity editor being attached to, or null for any other process. It only adds where the
+    /// symbols of the project's scripts are; the process is still <paramref name="process"/>, because
+    /// with unityDebuggerOptions clrdbg would take it from the editor's file, unchecked.
     /// </param>
     public async Task Attach(
         JToken process,
@@ -157,7 +158,7 @@ internal sealed class DapDebugger : IDisposable
         AddSourceFileMap(configuration, sourceFileMap);
 
         if (unityEditor is not null)
-            configuration["unityDebuggerOptions"] = new JObject { ["editorInstancePath"] = unityEditor.InstancePath };
+            configuration["symbolOptions"] = new JObject { ["searchPaths"] = new JArray(unityEditor.ScriptSymbolsPath) };
 
         Send(new AttachRequest { ConfigurationProperties = configuration }, "Attaching");
 

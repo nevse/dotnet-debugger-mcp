@@ -536,7 +536,10 @@ Play mode and editor extensions are debugged like any other .NET code.
   are hit, but with Just My Code on steps never stop, and some locals are unavailable.
 - **Exclude `UnityEngine.ExitGUIException`.** Unity throws it as ordinary control flow while drawing its
   windows. Before attaching, call `set_exception_break_mode` with `mode: "user_unhandled"`,
-  `exception_types: ["UnityEngine.ExitGUIException"]` and `types_are_excluded: true`.
+  `exception_types: ["UnityEngine.ExitGUIException"]` and `types_are_excluded: true`. If another
+  process is already being debugged, that call would change its session instead: make it right after
+  attaching, with the `session_id` that `attach_to_unity` returned, then call `continue_execution` if
+  the editor has already stopped on an exception.
 - **Recompiling is fine.** Breakpoints move to the reloaded scripts without attaching again.
 - **Only the editor.** Built players, on the desktop or on a phone, are not supported.
 

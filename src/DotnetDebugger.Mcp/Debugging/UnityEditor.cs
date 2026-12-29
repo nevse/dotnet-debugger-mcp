@@ -5,15 +5,25 @@ namespace DotnetDebugger.Mcp.Debugging;
 
 /// <summary>
 /// The Unity editor that has a project open. The editor describes itself in the project's
-/// Library/EditorInstance.json, and that file is also what the debugger is given: it finds the
-/// process through it, and the symbols of the project's scripts next to it. The process is read here
-/// as well, because whether it may be attached to is decided before the debugger is asked.
+/// Library/EditorInstance.json. Only what was read from it here reaches the debugger, never the file:
+/// clrdbg would read it again and could attach to a process other than the one that was checked.
 /// </summary>
-public sealed record UnityEditor(string InstancePath, int ProcessId, string? Version)
+/// <param name="ScriptSymbolsPath">
+/// Where the symbols of the project's scripts are. An assembly restored from Unity's build cache has
+/// none beside it.
+/// </param>
+public sealed record UnityEditor(int ProcessId, string? Version, string ScriptSymbolsPath)
 {
     /// <summary>
+    /// How much later than its file an editor may seem to have started, since the two times come from
+    /// different clocks
+    /// </summary>
+    private static readonly TimeSpan StartTimeTolerance = TimeSpan.FromSeconds(2);
+
+    /// <summary>
     /// Finds the editor that has the project in <paramref name="projectPath"/> open, or says why
-    /// there is none. An editor that crashed leaves its file behind, so the process is looked up too.
+    /// there is none. An editor that crashed leaves its file behind, so the process is looked up too,
+    /// and has to be older than the file: a later one was only given the same id.
     /// </summary>
     public static UnityEditor Find(string projectPath)
     {
@@ -31,10 +41,21 @@ public sealed record UnityEditor(string InstancePath, int ProcessId, string? Ver
 
         var editor = Read(instancePath);
 
-        if (!IsRunning(editor.ProcessId))
+        try
+        {
+            using var process = Process.GetProcessById(editor.ProcessId);
+
+            if (StartedAfter(process, File.GetLastWriteTimeUtc(instancePath)))
+                throw new InvalidOperationException(
+                    $"{instancePath} is older than process {editor.ProcessId}, which it names, so that process " +
+                    "is not the editor that wrote it. The editor did not close cleanly; open the project in it again.");
+        }
+        catch (ArgumentException)
+        {
             throw new InvalidOperationException(
                 $"{instancePath} names process {editor.ProcessId}, which is not running. The editor did not " +
                 "close cleanly; open the project in it again.");
+        }
 
         return editor;
     }
@@ -47,7 +68,10 @@ public sealed record UnityEditor(string InstancePath, int ProcessId, string? Ver
 
             var version = document.RootElement.TryGetProperty("version", out var value) ? value.GetString() : null;
 
-            return new UnityEditor(instancePath, document.RootElement.GetProperty("process_id").GetInt32(), version);
+            return new UnityEditor(
+                document.RootElement.GetProperty("process_id").GetInt32(),
+                version,
+                Path.Combine(Path.GetDirectoryName(instancePath)!, "ScriptAssemblies"));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException
                                       or FormatException)
@@ -58,15 +82,16 @@ public sealed record UnityEditor(string InstancePath, int ProcessId, string? Ver
         }
     }
 
-    private static bool IsRunning(int processId)
+    private static bool StartedAfter(Process process, DateTime writtenUtc)
     {
         try
         {
-            using var process = Process.GetProcessById(processId);
-            return true;
+            return process.StartTime.ToUniversalTime() - StartTimeTolerance > writtenUtc;
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+                                      or NotSupportedException)
         {
+            // Not readable for a process we cannot open, which the ownership check decides about
             return false;
         }
     }

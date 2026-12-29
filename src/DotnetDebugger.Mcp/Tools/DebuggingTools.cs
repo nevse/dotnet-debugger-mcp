@@ -152,7 +152,10 @@ public sealed class DebuggingTools
         "icon in its status bar - in Release mode breakpoints are hit, but steps do not stop and locals " +
         "can be missing. Unity throws UnityEngine.ExitGUIException as ordinary control flow, so before " +
         "attaching call set_exception_break_mode with mode 'user_unhandled', that type in " +
-        "exception_types and types_are_excluded: true. Scripts recompiled while attached are picked up, " +
+        "exception_types and types_are_excluded: true. If another process is already being debugged, " +
+        "that call would change its session instead: make it right after attaching, with the session_id " +
+        "returned here, then continue_execution if the editor has already stopped on an exception. " +
+        "Scripts recompiled while attached are picked up, " +
         "with no need to attach again. Built players and mobile ones are not supported. Everything after " +
         "the attach works as it does for attach_to_process, and detaching leaves the editor running.")]
     public string AttachToUnity(string project_path, int? session_id = null)
