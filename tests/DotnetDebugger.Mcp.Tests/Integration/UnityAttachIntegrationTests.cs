@@ -61,6 +61,36 @@ public sealed class UnityAttachIntegrationTests
         }
     }
 
+    /// <summary>
+    /// A clock set forward makes a running editor look younger than its file on Linux, and it has to be
+    /// found all the same. Dating the file back has the same effect on every platform.
+    /// </summary>
+    [TestMethod]
+    public void Find_AnEditorThatLooksYoungerThanItsFile_IsStillFound()
+    {
+        var project = Directory.CreateTempSubdirectory("unity-").FullName;
+
+        try
+        {
+            var directory = Path.Combine(project, "Editor");
+            CopyDebuggee(directory, Path.Combine(project, "Library", "ScriptAssemblies"));
+
+            var executable = Path.Combine(directory, "Unity" + Path.GetExtension(TestPaths.TestAppExecutable));
+            File.Move(Path.Combine(directory, Path.GetFileName(TestPaths.TestAppExecutable)), executable);
+
+            using var editor = DebuggeeProcess.StartExecutable(executable);
+            var instance = Path.Combine(project, "Library", "EditorInstance.json");
+            File.WriteAllText(instance, $$"""{ "process_id" : {{editor.ProcessId}} }""");
+            File.SetLastWriteTimeUtc(instance, DateTime.UtcNow.AddHours(-1));
+
+            Assert.AreEqual(editor.ProcessId, UnityEditor.Find(project).ProcessId);
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
     private static void CopyDebuggee(string programDirectory, string symbolsDirectory)
     {
         Directory.CreateDirectory(programDirectory);

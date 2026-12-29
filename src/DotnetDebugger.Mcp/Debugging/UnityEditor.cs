@@ -15,15 +15,16 @@ namespace DotnetDebugger.Mcp.Debugging;
 public sealed record UnityEditor(int ProcessId, string? Version, string ScriptSymbolsPath)
 {
     /// <summary>
-    /// How much later than its file an editor may seem to have started, since the two times come from
-    /// different clocks
+    /// How much later than its file a process may seem to have started, for the rounding of either time
     /// </summary>
     private static readonly TimeSpan StartTimeTolerance = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// Finds the editor that has the project in <paramref name="projectPath"/> open, or says why
     /// there is none. An editor that crashed leaves its file behind, so the process is looked up too,
-    /// and has to be older than the file: a later one was only given the same id.
+    /// and one that is younger than the file and not called Unity was only given the same id. The age
+    /// alone is not enough: on Linux a start time is worked out from the current wall clock, so setting
+    /// the clock forward makes a running editor look younger than its file.
     /// </summary>
     public static UnityEditor Find(string projectPath)
     {
@@ -45,7 +46,8 @@ public sealed record UnityEditor(int ProcessId, string? Version, string ScriptSy
         {
             using var process = Process.GetProcessById(editor.ProcessId);
 
-            if (StartedAfter(process, File.GetLastWriteTimeUtc(instancePath)))
+            if (StartedAfter(process, File.GetLastWriteTimeUtc(instancePath))
+                && !process.ProcessName.StartsWith("Unity", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
                     $"{instancePath} is older than process {editor.ProcessId}, which it names, so that process " +
                     "is not the editor that wrote it. The editor did not close cleanly; open the project in it again.");

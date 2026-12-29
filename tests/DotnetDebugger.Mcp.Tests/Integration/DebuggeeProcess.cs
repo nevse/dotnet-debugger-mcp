@@ -53,9 +53,15 @@ internal sealed class DebuggeeProcess : IDisposable
     /// the muxer is Developer ID signed and carries com.apple.security.get-task-allow, while the
     /// apphost the SDK produces is ad-hoc signed with no entitlements at all.
     /// </summary>
-    public static DebuggeeProcess StartAppHost(params string[] arguments)
+    public static DebuggeeProcess StartAppHost(params string[] arguments) =>
+        StartExecutable(TestPaths.TestAppExecutable, arguments);
+
+    /// <summary>
+    /// Starts a copy of the apphost, for a test that needs the process to have another name
+    /// </summary>
+    public static DebuggeeProcess StartExecutable(string executable, params string[] arguments)
     {
-        var startInfo = new ProcessStartInfo(TestPaths.TestAppExecutable)
+        var startInfo = new ProcessStartInfo(executable)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
