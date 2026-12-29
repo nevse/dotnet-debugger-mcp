@@ -237,7 +237,7 @@ public class DebugSession : IDisposable
     {
         ExceptionBreakMode.Always => ["all"],
         ExceptionBreakMode.Never => ["all"],
-        ExceptionBreakMode.UserUnhandled => ["userUnhandled"],
+        ExceptionBreakMode.UserUnhandled => ["user-unhandled"],
         _ => []
     };
 
@@ -390,6 +390,16 @@ public class DebugSession : IDisposable
     public Task Attach(int processId) => AttachCore(processId, null, null, null);
 
     /// <summary>
+    /// Attach to a Unity editor, which gives the debugger the symbols of the project's scripts too
+    /// </summary>
+    public Task AttachToUnity(UnityEditor editor)
+    {
+        ArgumentNullException.ThrowIfNull(editor);
+
+        return AttachCore(editor.ProcessId, null, null, null, editor);
+    }
+
+    /// <summary>
     /// Attach, through the debugger a pipe transport starts, to one of the processes on its side.
     /// <paramref name="process"/> is a pid or a process name as that side sees it: under Wine a
     /// Windows pid, or the executable's name without .exe, which is what is usually known.
@@ -413,7 +423,8 @@ public class DebugSession : IDisposable
         int? processId,
         string? processName,
         PipeTransport? pipeTransport,
-        IReadOnlyDictionary<string, string>? sourceFileMap)
+        IReadOnlyDictionary<string, string>? sourceFileMap,
+        UnityEditor? unityEditor = null)
     {
         DapDebugger debugger;
         IReadOnlyList<string> filters;
@@ -440,7 +451,7 @@ public class DebugSession : IDisposable
             await debugger.Attach(
                 processId is { } pid ? new JValue(pid) : new JValue(processName),
                 _justMyCode, _allowFuncEval, filters, typeCondition, _operationTimeout, pipeTransport,
-                sourceFileMap);
+                sourceFileMap, unityEditor);
 
             // The attach is handed to a fire-and-forget task inside the adapter, so the process is
             // still unusable when configurationDone returns. Threads stay empty until the process

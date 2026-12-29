@@ -38,7 +38,7 @@ them, which can compute over a secret instead of printing it.
 To limit what a client can reach, limit the server:
 
 - **Treat tool approval as shell approval.** Confirm `launch_program`, `evaluate_expression`,
-  `build_mobile_app`, `attach_to_process` and breakpoints with conditions instead of approving them
+  `build_mobile_app`, `attach_to_process`, `attach_to_unity` and breakpoints with conditions instead of approving them
   automatically. These tools are annotated as destructive, so a client that honours annotations can ask
   for them alone.
 - **Run it as a user with access to the code being debugged and nothing else** - no SSH keys, cloud

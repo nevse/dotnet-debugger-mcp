@@ -77,7 +77,8 @@ public sealed class DebuggingTools
         "already being debugged opens a second session instead of failing, up to " +
         "DOTNET_DEBUGGER_MCP_MAX_SESSIONS (one by default). The session_id in the response is what the other " +
         "tools take to say which process they mean; it can be omitted while only one session is open. " +
-        "A Windows app running under Wine is not attached to here but with attach_through_pipe.")]
+        "A Windows app running under Wine is not attached to here but with attach_through_pipe, and the " +
+        "Unity editor with attach_to_unity.")]
     public string AttachToProcess(int process_id, int? session_id = null)
     {
         try
@@ -85,22 +86,8 @@ public sealed class DebuggingTools
             // Validate input
             InputValidation.ValidateProcessId(process_id);
 
-            // A debugger can read and change everything in the process it attaches to, so by default
-            // only the user's own processes are allowed. Checked before anything else looks at the
-            // process, so a refusal does not depend on what the target turns out to be.
-            var denyReason = ProcessOwnership.DenyReason(
-                ProcessOwnership.Of(process_id),
-                _configuration.AllowOtherUserProcesses);
-
-            if (denyReason != null)
-            {
-                var refusedResponse = new
-                {
-                    success = false,
-                    error = denyReason
-                };
-                return JsonSerializer.Serialize(refusedResponse, new JsonSerializerOptions { WriteIndented = true });
-            }
+            if (OwnershipRefusal(process_id) is { } refusal)
+                return refusal;
 
             // Verify it's a .NET process
             if (!_processDiscovery.IsDotNetProcess(process_id))
@@ -124,6 +111,75 @@ public sealed class DebuggingTools
                 session_id = session.SessionId,
                 process_id = process_id,
                 message = $"Successfully attached to process {process_id}"
+            };
+
+            return JsonSerializer.Serialize(response, new JsonSerializerOptions { WriteIndented = true });
+        }
+        catch (Exception ex)
+        {
+            return DebuggerErrors.ErrorResponse(ex);
+        }
+    }
+
+    /// <summary>
+    /// A debugger can read and change everything in the process it attaches to, so by default only
+    /// the user's own processes are allowed. Checked before anything else looks at the process, so a
+    /// refusal does not depend on what the target turns out to be. Null when the attach is allowed.
+    /// </summary>
+    private string? OwnershipRefusal(int processId)
+    {
+        var denyReason = ProcessOwnership.DenyReason(
+            ProcessOwnership.Of(processId),
+            _configuration.AllowOtherUserProcesses);
+
+        if (denyReason == null)
+            return null;
+
+        var response = new
+        {
+            success = false,
+            error = denyReason
+        };
+
+        return JsonSerializer.Serialize(response, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    [McpServerTool(Destructive = true, OpenWorld = true), Description(
+        "Attach to the Unity editor that has a project open, to debug the project's scripts in Play mode " +
+        "and its editor extensions. project_path is the root directory of the project, the one holding " +
+        "Assets; the editor's process is found through it. Unity 7 and later only: earlier versions run " +
+        "on Mono, which this debugger cannot attach to. The editor has to be in Debug mode, the bug " +
+        "icon in its status bar - in Release mode breakpoints are hit, but steps do not stop and locals " +
+        "can be missing. Unity throws UnityEngine.ExitGUIException as ordinary control flow, so before " +
+        "attaching call set_exception_break_mode with mode 'user_unhandled', that type in " +
+        "exception_types and types_are_excluded: true. Scripts recompiled while attached are picked up, " +
+        "with no need to attach again. Built players and mobile ones are not supported. Everything after " +
+        "the attach works as it does for attach_to_process, and detaching leaves the editor running.")]
+    public string AttachToUnity(string project_path, int? session_id = null)
+    {
+        try
+        {
+            var editor = UnityEditor.Find(project_path);
+
+            if (OwnershipRefusal(editor.ProcessId) is { } refusal)
+                return refusal;
+
+            if (!_processDiscovery.IsDotNetProcess(editor.ProcessId))
+                throw new InvalidOperationException(
+                    $"The Unity {editor.Version} editor, process {editor.ProcessId}, does not run on CoreCLR or " +
+                    "cannot be accessed. Unity runs on CoreCLR from version 7; earlier ones run on Mono, which " +
+                    "this debugger cannot attach to.");
+
+            var session = _sessionManager.AcquireForDebuggee(session_id);
+            session.AttachToUnity(editor).GetAwaiter().GetResult();
+
+            var response = new
+            {
+                success = true,
+                session_id = session.SessionId,
+                process_id = editor.ProcessId,
+                unity_version = editor.Version,
+                message = $"Successfully attached to the Unity {editor.Version} editor, process {editor.ProcessId}"
             };
 
             return JsonSerializer.Serialize(response, new JsonSerializerOptions { WriteIndented = true });

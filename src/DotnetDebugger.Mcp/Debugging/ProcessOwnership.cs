@@ -20,7 +20,8 @@ public static class ProcessOwnership
 {
     /// <summary>
     /// How long a macOS process table reading is reused. Listing processes would otherwise run one
-    /// ps per process; a pid does not change owner, so a slightly stale table is harmless.
+    /// ps per process; a pid does not change owner, so a slightly stale table is harmless. A pid it
+    /// does not have may belong to a process started since, so that one is looked up afresh.
     /// </summary>
     private static readonly TimeSpan MacProcessTableLifetime = TimeSpan.FromSeconds(2);
 
@@ -118,7 +119,15 @@ public static class ProcessOwnership
 
     private static int? MacUserId(int processId)
     {
-        return MacProcessTable().TryGetValue(processId, out var uid) ? uid : null;
+        lock (MacTableLock)
+        {
+            if (MacProcessTable().TryGetValue(processId, out var uid))
+                return uid;
+
+            _macProcessTable = null;
+
+            return MacProcessTable().TryGetValue(processId, out uid) ? uid : null;
+        }
     }
 
     private static Dictionary<int, int> MacProcessTable()

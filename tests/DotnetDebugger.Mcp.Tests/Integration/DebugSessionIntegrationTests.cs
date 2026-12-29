@@ -1510,6 +1510,27 @@ public sealed class DebugSessionIntegrationTests
     }
 
     /// <summary>
+    /// The debuggee also throws one it catches itself, every iteration and first, so stopping at the
+    /// one that escapes says both that the mode reports it and that it skips the other
+    /// </summary>
+    [TestMethod]
+    public async Task SetExceptionBreakMode_UserUnhandled_StopsOnlyOnWhatEscapesTheProgramsOwnCode()
+    {
+        using var debuggee = DebuggeeProcess.Start("--throw", "--throw-escaping");
+        using var session = CreateSession();
+
+        session.SetExceptionBreakMode(
+            ExceptionBreakMode.UserUnhandled, ["System.FormatException"], typesAreExcluded: true);
+
+        await session.Attach(debuggee.ProcessId);
+
+        var state = WaitForStop(session);
+
+        Assert.AreEqual("exception", state.StopReason);
+        Assert.AreEqual($"{TestPaths.TestAppSource}:{TestPaths.FindMarkerLine("ESCAPE-TARGET")}", state.CurrentLocation);
+    }
+
+    /// <summary>
     /// Switching to a mode that hides exception stops releases the one in progress, and the session
     /// counts the program as running before it sends anything. A filter request that failed or timed
     /// out used to skip that release, leaving the program suspended while the session reported it

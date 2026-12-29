@@ -123,6 +123,10 @@ internal sealed class DapDebugger : IDisposable
     /// attach is made by the debugger at the other end, so the process is one of its own.
     /// </param>
     /// <param name="sourceFileMap">See <see cref="AddSourceFileMap"/></param>
+    /// <param name="unityEditor">
+    /// The Unity editor being attached to, or null for any other process. The debugger then takes the
+    /// process from the editor's own file rather than from <paramref name="process"/>.
+    /// </param>
     public async Task Attach(
         JToken process,
         bool justMyCode,
@@ -131,7 +135,8 @@ internal sealed class DapDebugger : IDisposable
         string? typeCondition,
         TimeSpan timeout,
         PipeTransport? pipeTransport = null,
-        IReadOnlyDictionary<string, string>? sourceFileMap = null)
+        IReadOnlyDictionary<string, string>? sourceFileMap = null,
+        UnityEditor? unityEditor = null)
     {
         Initialize();
         _allowFuncEval = allowFuncEval;
@@ -150,6 +155,9 @@ internal sealed class DapDebugger : IDisposable
             configuration["pipeTransport"] = pipeTransport.ToConfiguration();
 
         AddSourceFileMap(configuration, sourceFileMap);
+
+        if (unityEditor is not null)
+            configuration["unityDebuggerOptions"] = new JObject { ["editorInstancePath"] = unityEditor.InstancePath };
 
         Send(new AttachRequest { ConfigurationProperties = configuration }, "Attaching");
 
@@ -403,7 +411,7 @@ internal sealed class DapDebugger : IDisposable
     /// SharpDbg, which broke on every first-chance exception unconditionally and had no way to say
     /// otherwise.
     ///
-    /// Two filters exist. "all" covers every throw, first-chance included; "userUnhandled" covers the
+    /// Two filters exist. "all" covers every throw, first-chance included; "user-unhandled" covers the
     /// ones that escape the caller's own code. Neither covers a genuinely unhandled exception, which
     /// stops the program whatever is asked here - a crash cannot be hidden, so sending no filters at all
     /// is what leaves only those.

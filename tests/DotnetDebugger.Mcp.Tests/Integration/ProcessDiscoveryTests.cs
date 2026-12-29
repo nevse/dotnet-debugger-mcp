@@ -179,6 +179,27 @@ public sealed class ProcessDiscoveryTests
         }
     }
 
+    /// <summary>
+    /// macOS answers from a table of processes it keeps for a moment, and one started after the table
+    /// was read has to be found all the same: refused, it could not be attached to
+    /// </summary>
+    [TestMethod]
+    public void Ownership_OfAProcessStartedAfterAnotherLookup_IsKnown()
+    {
+        ProcessOwnership.Of(Environment.ProcessId);
+
+        var apphost = StartApphost();
+
+        try
+        {
+            Assert.AreEqual(ProcessOwnership.Ownership.CurrentUser, ProcessOwnership.Of(apphost.Id));
+        }
+        finally
+        {
+            Kill(apphost);
+        }
+    }
+
     [TestMethod]
     public void GetProcessInfo_ForOurOwnProcess_DescribesIt()
     {

@@ -354,4 +354,34 @@ public class DebuggingToolsTests
         StringAssert.Contains(Error(tools.AttachThroughPipe("App")), "debuggerPath");
         StringAssert.Contains(Error(tools.AttachThroughPipe(" ")), "process cannot be empty");
     }
+
+    /// <summary>
+    /// Each way of having no editor to attach to says what to do about it, and takes no session
+    /// </summary>
+    [TestMethod]
+    [DataRow(null, "make sure the project is open")]
+    [DataRow("{ \"version\": \"7000.0.0b2\" }", "Reopen the project")]
+    [DataRow("not json", "Reopen the project")]
+    [DataRow("{ \"process_id\": 2147483647 }", "is not running")]
+    public void AttachToUnity_WithoutAnEditor_SaysWhyWithoutOpeningASession(string? instance, string expected)
+    {
+        var tools = Tools();
+        var project = Directory.CreateTempSubdirectory("unity-").FullName;
+
+        try
+        {
+            if (instance != null)
+            {
+                Directory.CreateDirectory(Path.Combine(project, "Library"));
+                File.WriteAllText(Path.Combine(project, "Library", "EditorInstance.json"), instance);
+            }
+
+            StringAssert.Contains(Error(tools.AttachToUnity(project)), expected);
+            Assert.AreEqual(0, Parse(tools.ListSessions()).GetProperty("count").GetInt32());
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+        }
+    }
 }

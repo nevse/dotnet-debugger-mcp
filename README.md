@@ -27,6 +27,7 @@ costs the debug session rather than the server.
 - Break on exceptions - all of them, only the unhandled ones, or only the types you name - and read
   what was thrown
 - Read the debuggee's stdout and stderr
+- Debug scripts and editor extensions in the Unity 7 editor
 - Debug more than one process at once, each with its own breakpoints and stops
 - Debug a .NET MAUI app on an Android emulator or phone, an iOS simulator or device, or this Mac as
   a Mac Catalyst app - building it and stopping before its first line, same as a desktop program
@@ -214,6 +215,7 @@ The annotations are hints, and a client is free to ignore them.
 |---|---|---|
 | `list_dotnet_processes` | List the .NET processes running on this machine | read-only |
 | `attach_to_process` | Attach the debugger to a running .NET process | runs code |
+| `attach_to_unity` | Attach to the Unity editor that has a project open | runs code |
 | `attach_through_pipe` | Attach to a process on the far side of the pipe transport | runs code |
 | `launch_program` | Prepare a program to run under the debugger, stopped before it starts | runs code |
 | `start_program` | Run the program prepared by `launch_program` | runs code |
@@ -368,8 +370,8 @@ anything its user can, an agent able to write and build code can launch what it 
 `dotnet` CLI, building and running any project included. `evaluate_expression` can call
 `Process.Start` in whatever is being debugged. What the check stops is the agent naming a native
 program directly. Treat a client that allows this server's tools as one that allows a shell, and
-confirm `launch_program`, `evaluate_expression`, `build_mobile_app`, `attach_to_process` and `attach_through_pipe` calls rather
-than approving them automatically, along with `set_breakpoint` and `set_function_breakpoint`, whose
+confirm `launch_program`, `evaluate_expression`, `build_mobile_app`, `attach_to_process`,
+`attach_to_unity` and `attach_through_pipe` calls rather than approving them automatically, along with `set_breakpoint` and `set_function_breakpoint`, whose
 condition is code run at every hit. All of these are annotated as destructive and open-world, together
 with `start_program` and `launch_mobile_app` (see [Tools](#tools)), so a client that honours the
 annotations can be set to ask for those and approve the reads.
@@ -432,8 +434,8 @@ trust. `launch_program` still starts any .NET program.
 
 A debugger can read and change everything in the process it attaches to, so by default this server
 attaches only to processes belonging to the user it runs as. `attach_to_process` refuses anything
-else before it looks at the process at all, and `list_dotnet_processes` marks each entry with an
-`owner` of `current_user`, `other_user` or `unknown`.
+else before it looks at the process at all, `attach_to_unity` holds the editor to the same rule, and
+`list_dotnet_processes` marks each entry with an `owner` of `current_user`, `other_user` or `unknown`.
 
 `unknown` is refused as well. On Windows that is what a system or elevated process looks like, since
 its token cannot be opened, and treating it as your own would make the check decorative wherever the
@@ -521,6 +523,24 @@ Some notes on what each platform does:
 `process_id` stays `null` throughout: the app runs on the device, so its pid is not one this machine
 could be pointed at. Everything else - breakpoints, stepping, locals, expressions, exceptions -
 behaves exactly as it does locally.
+
+### Debugging Unity
+
+`attach_to_unity` attaches to the Unity editor that has a project open. Give it the project's root
+directory, the one holding `Assets`. The editor's process is found through
+`Library/EditorInstance.json`, which exists while the project is open. From there, scripts running in
+Play mode and editor extensions are debugged like any other .NET code.
+
+- **Unity 7 or later.** Earlier versions run on Mono, and this debugger attaches to CoreCLR only.
+- **Switch the editor to Debug mode**, with the bug icon in its status bar. In Release mode breakpoints
+  are hit, but with Just My Code on steps never stop, and some locals are unavailable.
+- **Exclude `UnityEngine.ExitGUIException`.** Unity throws it as ordinary control flow while drawing its
+  windows. Before attaching, call `set_exception_break_mode` with `mode: "user_unhandled"`,
+  `exception_types: ["UnityEngine.ExitGUIException"]` and `types_are_excluded: true`.
+- **Recompiling is fine.** Breakpoints move to the reloaded scripts without attaching again.
+- **Only the editor.** Built players, on the desktop or on a phone, are not supported.
+
+A stop suspends the whole editor, its window included, until the program is resumed.
 
 ### Debugging through a pipe transport
 

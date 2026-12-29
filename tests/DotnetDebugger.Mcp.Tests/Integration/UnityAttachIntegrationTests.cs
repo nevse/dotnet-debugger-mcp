@@ -1,0 +1,72 @@
+using System.Text.Json;
+
+using DotnetDebugger.Mcp.Configuration;
+using DotnetDebugger.Mcp.Debugging;
+using DotnetDebugger.Mcp.Tools;
+
+namespace DotnetDebugger.Mcp.Tests.Integration;
+
+/// <summary>
+/// Attaching to a Unity editor. No runner here has one, so the debuggee stands in for it and a
+/// temporary directory for its project. The debuggee is a copy without its PDB, which is where Unity
+/// leaves a script assembly restored from its build cache: the symbols are only in the project's
+/// Library/ScriptAssemblies, and a breakpoint binds only if the debugger was told about the editor.
+/// </summary>
+[TestClass]
+[DoNotParallelize]
+[TestCategory("Integration")]
+public sealed class UnityAttachIntegrationTests
+{
+    [TestMethod]
+    public void AttachToUnity_FindsTheEditorAndTheSymbolsOfItsScripts()
+    {
+        var project = Directory.CreateTempSubdirectory("unity-").FullName;
+
+        try
+        {
+            var program = Path.Combine(project, "Editor", Path.GetFileName(TestPaths.TestAppAssembly));
+            var symbols = Path.Combine(project, "Library", "ScriptAssemblies");
+            CopyDebuggee(Path.GetDirectoryName(program)!, symbols);
+
+            using var editor = DebuggeeProcess.StartAssembly(program);
+            File.WriteAllText(
+                Path.Combine(project, "Library", "EditorInstance.json"),
+                $$"""{ "process_id" : {{editor.ProcessId}}, "version" : "7000.0.0b2" }""");
+
+            var configuration = new ServerConfiguration();
+            using var sessions = new DebugSessionManager(configuration);
+            var tools = new DebuggingTools(configuration, sessions, new ProcessDiscovery());
+
+            var json = tools.AttachToUnity(project);
+            var response = JsonDocument.Parse(json).RootElement;
+
+            Assert.IsTrue(response.GetProperty("success").GetBoolean(), json);
+            Assert.AreEqual(editor.ProcessId, response.GetProperty("process_id").GetInt32());
+            Assert.AreEqual("7000.0.0b2", response.GetProperty("unity_version").GetString());
+
+            var session = sessions.Resolve(null);
+            var breakpoint = session.SetBreakpoint(
+                TestPaths.TestAppSource, TestPaths.FindMarkerLine("BREAKPOINT-TARGET"));
+            Assert.IsTrue(breakpoint.Verified, $"Breakpoint was not verified: {breakpoint.Message}");
+
+            Assert.IsTrue(session.Detach(), "Detach reported the editor as possibly still suspended");
+            Assert.IsTrue(editor.WaitForOutput(TimeSpan.FromSeconds(15)), "The editor did not run on after the detach");
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
+    private static void CopyDebuggee(string programDirectory, string symbolsDirectory)
+    {
+        Directory.CreateDirectory(programDirectory);
+        Directory.CreateDirectory(symbolsDirectory);
+
+        foreach (var file in Directory.GetFiles(Path.GetDirectoryName(TestPaths.TestAppAssembly)!))
+        {
+            var directory = Path.GetExtension(file) == ".pdb" ? symbolsDirectory : programDirectory;
+            File.Copy(file, Path.Combine(directory, Path.GetFileName(file)));
+        }
+    }
+}
