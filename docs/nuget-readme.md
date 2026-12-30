@@ -70,7 +70,7 @@ This needs `~/.dotnet/tools` on your `PATH`, which is the reason it is not the d
 
 ## What it exposes
 
-Sessions and processes: `list_dotnet_processes`, `attach_to_process`, `launch_program`,
+Sessions and processes: `list_dotnet_processes`, `attach_to_process`, `attach_to_unity`, `launch_program`,
 `start_program`, `get_program_output`, `detach_from_process`, `list_sessions`, `close_session`.
 
 Breakpoints: `set_breakpoint`, `set_function_breakpoint`, `remove_breakpoint`, `list_breakpoints`,
@@ -85,6 +85,9 @@ Android emulator or phone, an iOS simulator or device, or this Mac as a Mac Cata
 same breakpoints and stepping. The remote CoreCLR debugging libraries this needs ship in the
 package; see [the README](https://github.com/nevse/dotnet-debugger-mcp#debugging-a-net-maui-app) for
 what the app has to target.
+
+Unity: `attach_to_unity` — debug scripts and editor extensions in the Unity 7 editor; see
+[the README](https://github.com/nevse/dotnet-debugger-mcp#debugging-unity) for how to set the editor up.
 
 Through a pipe transport, such as into Wine or a container: `launch_program` with
 `pipe_transport: true`, or `attach_through_pipe`, once `DOTNET_DEBUGGER_MCP_PIPE_TRANSPORT` is set; see

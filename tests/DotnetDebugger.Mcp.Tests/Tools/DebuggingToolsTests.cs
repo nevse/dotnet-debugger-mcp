@@ -354,4 +354,63 @@ public class DebuggingToolsTests
         StringAssert.Contains(Error(tools.AttachThroughPipe("App")), "debuggerPath");
         StringAssert.Contains(Error(tools.AttachThroughPipe(" ")), "process cannot be empty");
     }
+
+    /// <summary>
+    /// Each way of having no editor to attach to says what to do about it, and takes no session
+    /// </summary>
+    [TestMethod]
+    [DataRow(null, "make sure the project is open")]
+    [DataRow("{ \"version\": \"7000.0.0b2\" }", "Reopen the project")]
+    [DataRow("not json", "Reopen the project")]
+    [DataRow("{ \"process_id\": 2147483647 }", "is not running")]
+    public void AttachToUnity_WithoutAnEditor_SaysWhyWithoutOpeningASession(string? instance, string expected)
+    {
+        var tools = Tools();
+        var project = Directory.CreateTempSubdirectory("unity-").FullName;
+
+        try
+        {
+            if (instance != null)
+            {
+                Directory.CreateDirectory(Path.Combine(project, "Library"));
+                File.WriteAllText(Path.Combine(project, "Library", "EditorInstance.json"), instance);
+            }
+
+            StringAssert.Contains(Error(tools.AttachToUnity(project)), expected);
+            Assert.AreEqual(0, Parse(tools.ListSessions()).GetProperty("count").GetInt32());
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The id of an editor that crashed can be given to another process, which is then younger than
+    /// the file. This process stands in for either one.
+    /// </summary>
+    [TestMethod]
+    public void UnityEditorFind_TellsTheEditorFromALaterProcessWithItsId()
+    {
+        var project = Directory.CreateTempSubdirectory("unity-").FullName;
+
+        try
+        {
+            var instance = Path.Combine(project, "Library", "EditorInstance.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(instance)!);
+            File.WriteAllText(instance, $$"""{ "process_id": {{Environment.ProcessId}} }""");
+
+            Assert.AreEqual(Environment.ProcessId, UnityEditor.Find(project).ProcessId);
+
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            File.SetLastWriteTimeUtc(instance, process.StartTime.ToUniversalTime().AddMinutes(-1));
+
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() => UnityEditor.Find(project));
+            StringAssert.Contains(error.Message, "is not the editor that wrote it");
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+        }
+    }
 }

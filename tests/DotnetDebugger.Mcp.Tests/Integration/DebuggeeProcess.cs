@@ -28,7 +28,13 @@ internal sealed class DebuggeeProcess : IDisposable
     /// <summary>
     /// Starts the debuggee. Pass "--throw" to have it throw and catch an exception every iteration.
     /// </summary>
-    public static DebuggeeProcess Start(params string[] arguments)
+    public static DebuggeeProcess Start(params string[] arguments) =>
+        StartAssembly(TestPaths.TestAppAssembly, arguments);
+
+    /// <summary>
+    /// Starts a copy of the debuggee, for a test that needs its files laid out differently
+    /// </summary>
+    public static DebuggeeProcess StartAssembly(string assembly, params string[] arguments)
     {
         var startInfo = new ProcessStartInfo("dotnet")
         {
@@ -36,7 +42,7 @@ internal sealed class DebuggeeProcess : IDisposable
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        startInfo.ArgumentList.Add(TestPaths.TestAppAssembly);
+        startInfo.ArgumentList.Add(assembly);
 
         return StartCore(startInfo, arguments);
     }
@@ -47,9 +53,15 @@ internal sealed class DebuggeeProcess : IDisposable
     /// the muxer is Developer ID signed and carries com.apple.security.get-task-allow, while the
     /// apphost the SDK produces is ad-hoc signed with no entitlements at all.
     /// </summary>
-    public static DebuggeeProcess StartAppHost(params string[] arguments)
+    public static DebuggeeProcess StartAppHost(params string[] arguments) =>
+        StartExecutable(TestPaths.TestAppExecutable, arguments);
+
+    /// <summary>
+    /// Starts a copy of the apphost, for a test that needs the process to have another name
+    /// </summary>
+    public static DebuggeeProcess StartExecutable(string executable, params string[] arguments)
     {
-        var startInfo = new ProcessStartInfo(TestPaths.TestAppExecutable)
+        var startInfo = new ProcessStartInfo(executable)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,

@@ -22,6 +22,10 @@ internal static class Program
         // reported exception wraps
         var wrapWhatIsThrown = args.Contains("--throw-wrapped");
 
+        // Throws an exception that leaves this program's own code and is caught by the framework, which
+        // is what tells a user-unhandled exception from one the program handles itself
+        var letOneEscape = args.Contains("--throw-escaping");
+
         Console.WriteLine($"PID={Environment.ProcessId}"); // STARTUP-TARGET
         Console.Out.Flush();
 
@@ -38,6 +42,9 @@ internal static class Program
 
             if (throwEachIteration || wrapWhatIsThrown)
                 ThrowAndCatch(counter, wrapWhatIsThrown);
+
+            if (letOneEscape)
+                ThrowIntoTheFramework();
 
             Console.WriteLine($"tick {counter}");
             Console.Out.Flush();
@@ -80,6 +87,14 @@ internal static class Program
         catch (InvalidOperationException)
         {
         }
+    }
+
+    /// <summary>
+    /// The task catches the exception, and nobody asks it for the result, so the program runs on
+    /// </summary>
+    private static void ThrowIntoTheFramework()
+    {
+        Task.Run(static void () => throw new InvalidOperationException("escaped")); // ESCAPE-TARGET
     }
 
     private static int Work(int current)
