@@ -6,6 +6,10 @@
     <NeedsClrdbgAdapter>true</NeedsClrdbgAdapter>
       <!-- So do the remote CoreCLR libraries a MAUI app is debugged through -->
     <NeedsRemoteCoreclrLibraries>true</NeedsRemoteCoreclrLibraries>
+      <!-- On Windows reading a child process's output holds a pool thread for as long as the process
+           lives, and tools block one while they wait. With the default minimum of one thread per core
+           an attach then waits seconds for the pool to grow. Threads are created only when needed. -->
+    <ThreadPoolMinThreads>64</ThreadPoolMinThreads>
 </PropertyGroup>
 
   <!-- Shipped as a .NET tool, so `dnx DotnetDebugger.Mcp` and `dotnet tool exec` both run it with
