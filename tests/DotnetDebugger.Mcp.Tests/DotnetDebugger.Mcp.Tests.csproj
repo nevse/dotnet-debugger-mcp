@@ -7,6 +7,9 @@
     <NeedsClrdbgAdapter>true</NeedsClrdbgAdapter>
       <!-- The mobile tests resolve the bundled remote CoreCLR libraries beside this output too -->
     <NeedsRemoteCoreclrLibraries>true</NeedsRemoteCoreclrLibraries>
+      <!-- As for the server, whose sessions run in the test host. The debuggees' output adds two more
+           held threads each, which was enough for requests to the adapter to time out. -->
+    <ThreadPoolMinThreads>64</ThreadPoolMinThreads>
 </PropertyGroup>
 
   <ItemGroup>
